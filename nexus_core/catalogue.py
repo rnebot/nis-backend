@@ -568,8 +568,66 @@ def _count(name):
     return pq.read_metadata(path).num_rows if path.exists() else None
 
 
+ALL = "all"
+
+
+def everywhere(search="", offset=0, limit=50):
+    """A page of the datasets of every provider whose code, title or folder has every word asked,
+    whatever the case of the letters. A provider is looked into as its list is kept on this
+    machine; one whose list was never asked is named in "not_listed" and not asked now, since
+    some lists take minutes. A provider that is searched at its place is asked only when there
+    are words to look for."""
+    import duckdb
+    con = duckdb.connect()
+    words = search.split()
+    where, arguments = ["TRUE"], []
+    for word in words:
+        where.append("(code ILIKE ? OR strip_accents(title) ILIKE strip_accents(?) "
+                     "OR strip_accents(folder) ILIKE strip_accents(?))")
+        arguments += [f"%{word}%"] * 3
+    rows, counts, missing, failed = [], {}, [], []
+    for name in CATALOGUES:
+        found, total = [], 0
+        try:
+            if name in SEARCHED:
+                if not words:
+                    continue
+                page = SEARCHED[name](search, 0, min(limit, 20), None)
+                found, total = page.get("rows", []), page.get("total", 0)
+            elif name in LOCAL or name == "comtrade":      # read here each time, or a short list written here
+                plain = lambda text: str(text or "").lower()
+                found = [r for r in CATALOGUES[name][0]()
+                         if all(w.lower() in plain(r["code"]) + " " + plain(r["title"]) + " " + plain(r["folder"]) for w in words)]
+                total = len(found)
+            else:
+                path = folder() / f"{name}.parquet"
+                if not path.exists():
+                    missing.append(TITLES.get(name, name))
+                    continue
+                body = f"FROM read_parquet(?) WHERE {' AND '.join(where)}"
+                total = con.execute(f"SELECT count(*) {body}", [str(path)] + arguments).fetchone()[0]
+                cursor = con.execute(f"SELECT * {body} ORDER BY (code ILIKE ?) DESC, title LIMIT ?",
+                                     [str(path)] + arguments + [f"{search.strip()}%", offset + limit])
+                names = [d[0] for d in cursor.description]
+                found = [dict(zip(names, row)) for row in cursor.fetchall()]
+        except FetchError as e:
+            failed.append(f"{TITLES.get(name, name)}: {e}")
+            continue
+        counts[name] = total
+        rows += [{**r, "provider": name, "provider_title": TITLES.get(name, name).split(" (")[0]} for r in found]
+    first = search.strip().lower()
+    # Statistical offices first; a catalogue of files that is searched at its place matches loosely
+    # and by the thousand, so what it finds comes after
+    rows.sort(key=lambda r: (r["provider"] in SEARCHED, not (first and str(r["code"]).lower().startswith(first)),
+                             str(r["title"] or "").lower()))
+    return {"provider": ALL, "total": sum(counts.values()), "asked": "", "rows": rows[offset:offset + limit],
+            "counts": counts, "not_listed": missing, "failed": failed}
+
+
 def datasets(name, search="", offset=0, limit=50, refresh=False, facets=None):
     """A page of the datasets of a provider whose code, title or folder has every word asked."""
+    if name == ALL:
+        return everywhere(search, offset, limit)
     lister, _ = provider(name)
     if name in SEARCHED:
         found = SEARCHED[name](search, offset, limit, facets)

@@ -2551,3 +2551,25 @@ indicator how_many = count(Thirst)
     read = sheets.read(path.read_text())["selections"]
     assert [r["elements"] for r in read] == ["interfaces", "exchanges", "exchanges"]
     assert sheets.write(path.read_text(), None, "selections", read) == path.read_text()
+
+
+def test_datasets_are_looked_for_at_every_provider(tmp_path, monkeypatch):
+    """One search over all the providers whose lists are kept, whatever the case of the letters."""
+    from nexus_core import catalogue, providers
+    monkeypatch.setenv("NIS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("NIS_FADN", str(tmp_path / "fadn"))
+
+    def text(url, accept=None, tries=1):
+        return OECD_FLOWS
+    monkeypatch.setattr(providers, "get_text", text)
+    monkeypatch.setattr(providers, "get_json", lambda url: {"result": {"count": 0, "results": []}})
+    # Nothing listed yet: nothing is asked of anybody, and it is said which are not listed
+    found = catalogue.datasets("all", "land")
+    assert found["rows"] == [] and "OECD" in found["not_listed"] and "ILOSTAT (labour, International Labour Organization)" in found["not_listed"]
+    catalogue.datasets("oecd")
+    catalogue.datasets("ilostat")
+    found = catalogue.datasets("all", "AGRICULTURAL LAND")
+    assert {(r["provider"], r["code"]) for r in found["rows"]} == {("oecd", "OECD.TAD,DSD_LAND@DF_LAND"), ("ilostat", "DSD_LAND@DF_LAND")}
+    assert found["total"] == 2 and found["counts"]["oecd"] == 1 and "OECD" not in found["not_listed"]
+    assert catalogue.datasets("all", "agricultural land")["total"] == 2
+    assert catalogue.datasets("all", "nothing of the kind")["rows"] == []
