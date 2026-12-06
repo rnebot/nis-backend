@@ -79,7 +79,8 @@ def choices(directory):
     processors = [p for p in store.rows(store.read_table(directory, "processors")) if not p["archetype"]]
     carriers = store.rows(store.read_table(directory, "carriers"))
     declared = store.read_table(directory, "selections")
-    return {"selections": [{k: s[k] for k in ("name", "description", "selectors", "condition", "carrier", "size", "line", "file")}
+    return {"selections": [{**{k: s[k] for k in ("name", "description", "selectors", "condition", "carrier", "size", "line", "file")},
+                            "elements": s.get("elements") or "processors"}
                            for s in (store.rows(declared) if declared is not None else [])],
             "levels": sorted({p["level"] for p in processors if p["level"]}),
             "systems": sorted({p["system"] for p in processors if p["system"]}),
@@ -118,13 +119,17 @@ def resolve(directory, spec):
                 carried[r["exchange"]] = None if r["amount"] != r["amount"] else r["amount"]
 
     # Which processors
-    named = set()
+    named, of_selection = set(), None
     if spec.get("selection"):
         declared = store.read_table(directory, "selections")
         own = next((s for s in (store.rows(declared) if declared is not None else []) if s["name"] == spec["selection"]), None)
         if own is None:
             raise SelectionError(f"The model declares no selection '{spec['selection']}'")
         named |= {m for m in own["members"].split(", ") if m in by_path}
+        # A selection of interfaces or of exchanges: its processors are those that have them,
+        # and what it names is told beside
+        if (own.get("elements") or "processors") != "processors":
+            of_selection = {"kind": own["elements"], "names": [n for n in (own.get("names") or "").split("; ") if n]}
         if own["carrier"] and not spec.get("carrier"):
             spec["carrier"] = own["carrier"]
     for pattern in spec.get("paths", []):
@@ -203,7 +208,7 @@ def resolve(directory, spec):
     return {"spec": spec, "scenario": scenario, "period": period,
             "members": sorted(members), "leaves": len(leaves), "of": len(by_path),
             "inside": inside, "crossing": sorted(crossing, key=lambda c: (c["direction"], c["carrier"], c["with"])),
-            "loose": loose, "box": profile, "text": as_processor(profile)}
+            "loose": loose, "box": profile, "text": as_processor(profile), "elements": of_selection}
 
 
 def as_processor(profile, name="Selection"):

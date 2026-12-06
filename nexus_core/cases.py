@@ -179,7 +179,7 @@ def add_model(root, case_id, name, like=None):
     else:
         main = folder / read(folder)["main"]
         shared = re.findall(r'^[ \t]*import\s+"[^"\n]+"[ \t]*$', main.read_text(), re.M) if main.is_file() else []
-        text = f"// {name.strip()}\nmodel {stem}\n" + "".join(line.strip() + "\n" for line in shared)
+        text = f"# {name.strip()}\nmodel {stem}\n" + "".join(line.strip() + "\n" for line in shared)
     target.write_text(text)
     return detail(root, case_id)
 
@@ -190,7 +190,7 @@ def create(root, name, description=""):
         raise CaseError(f"There is already a folder '{folder.name}' in the workspace")
     folder.mkdir(parents=True)
     main = "model.nxm"
-    (folder / main).write_text(f"// {name.strip()}\nmodel {slug(name)}\n")
+    (folder / main).write_text(f"# {name.strip()}\nmodel {slug(name)}\n")
     write(folder, {"name": name.strip(), "description": description.strip(), "main": main})
     return detail(root, folder.name)
 

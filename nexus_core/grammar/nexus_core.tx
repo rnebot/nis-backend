@@ -531,8 +531,11 @@ Color: ID | STRING;
 //   attr("soil")         the value of its attribute @soil, "" when it has none
 //   selection Uplands "Farms above the road" of Region..* where level == "n-1" and holds("Land") and attr("soil") != "poor"
 // An indicator may then put an interface together over it: total("land", Uplands).
+// What a selection is made of. Processors when not said; or the interfaces of the processors
+// named, or the exchanges that touch them, each kept or not by the condition.
+SelectionElements: 'processors' | 'interfaces' | 'exchanges';
 Selection:
-    'selection' name=ID description=STRING? 'of' selectors+=Selector[',']
+    'selection' name=ID description=STRING? elements=SelectionElements? 'of' selectors+=Selector[',']
     ('where' condition=Expression)?
     ('carrier' carrier=[Carrier])?
 ;
@@ -678,4 +681,7 @@ TimeLabel: /\d{4}(-\d{1,2})?(\.\.\d{4}(-\d{1,2})?)?/ | ID | STRING;
 // A level name with an optional offset, as in nis-backend: n, n+1, n-2.
 Level: /[A-Za-z_]\w*([+-]\d+)?/;
 
-Comment: /\/\/.*?$/ | /\/\*(.|\n)*?\*\//;
+// A comment runs from # to the end of its line. A #code# reference is not one: a # that is
+// followed at once by a code and another # is the reference. The older // is still read, and
+// /* ... */ over several lines.
+Comment: /#(?![A-Za-z0-9_]+(-[A-Za-z0-9_]+)*#).*?$/ | /\/\/.*?$/ | /\/\*(.|\n)*?\*\//;

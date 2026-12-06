@@ -1,13 +1,13 @@
-// Milk produced on farms in four countries, taken from Eurostat.
-// The data is not in this file nor beside it: fetch it once,
-//     python -m nexus_core fetch eurostat_milk.nxm
-// and the lock file written beside the model pins what was received.
+# Milk produced on farms in four countries, taken from Eurostat.
+# The data is not in this file nor beside it: fetch it once,
+#     python -m nexus_core fetch eurostat_milk.nxm
+# and the lock file written beside the model pins what was received.
 
 model MilkFromEurostat "Cows' milk produced on farms, by country, from Eurostat"
 
-// --- Data gathering ------------------------------------------------------------
+# --- Data gathering ------------------------------------------------------------
 
-// Table apro_mk_farm, narrowed down at Eurostat: raw cows' milk (D1100A), production (PRO).
+# Table apro_mk_farm, narrowed down at Eurostat: raw cows' milk (D1100A), production (PRO).
 source MilkOnFarms dataset "eurostat:apro_mk_farm" {
     @geo = "ES,PT,FR,IT"
     @time = "2020,2021"
@@ -21,11 +21,11 @@ scenario Year2020 "The year before" {
     year = "2020"
 }
 
-// One row per country: which year depends on the scenario.
+# One row per country: which year depends on the scenario.
 query MilkOfYear from MilkOnFarms where time == year columns geo, value as milk
 query Countries2021 from MilkOnFarms where time == "2021" columns geo
 
-// --- Model -----------------------------------------------------------------------
+# --- Model -----------------------------------------------------------------------
 
 carrier Milk [kt]
 

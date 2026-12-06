@@ -154,9 +154,13 @@ SHEETS += [
      "columns": [
          {"name": "name", "title": "Selection", "help": "Its name: letters, digits and _"},
          {"name": "description", "title": "Description", "help": "What part of the model it is"},
+         {"name": "elements", "title": "Made of", "choices": ["", "interfaces", "exchanges"],
+          "help": "Empty for processors; or the interfaces of the processors named, or the exchanges that touch them"},
          {"name": "of", "title": "Processors", "help": "Paths, with commas: Region.* for the parts of Region, Region..* for all inside it, ..Farm for any Farm"},
          {"name": "where", "title": "Of which",
-          "help": 'A condition on each processor: level == "n-1", holds("Land"), takes("Water"), within("Region"), attr("soil") != "poor"; joined by and, or, not'},
+          "help": 'A condition on each: of processors level == "n-1", holds("Land"), takes("Water"), within("Region"), attr("soil") != "poor"; '
+                  'of interfaces direction == "in", role == "fund", of("Water"); of exchanges inside, crossing, entering, leaving, '
+                  'of("Food"), leaves("Region"), enters("Region"); joined by and, or, not'},
          {"name": "carrier", "title": "Seen as", "help": "Only what is of this carrier; empty for all"}]},
     {"kind": "measures", "title": "Measures", "statement": "Measure",
      "description": "Performance numbers with a name agreed on, so that models of different make can be compared. "
@@ -281,7 +285,9 @@ def _rows(doc, kind):
             rows.append((s, {"name": s.name, "description": s.description or ""}))
     elif kind == "selections":
         for s in _own(doc, "Selection"):
-            rows.append((s, {"name": s.name, "description": s.description or "", "of": ", ".join(s.selectors),
+            rows.append((s, {"name": s.name, "description": s.description or "",
+                             "elements": s.elements if s.elements in ("interfaces", "exchanges") else "",
+                             "of": ", ".join(s.selectors),
                              "where": _slice(doc, s.condition), "carrier": s.carrier.name if s.carrier is not None else ""}))
     elif kind == "measures":
         for m in _own(doc, "Measure"):
@@ -904,6 +910,7 @@ def _statements(kind, rows):
     elif kind == "selections":
         for row in rows:
             found[row["name"]] = f"selection {row['name']}" + (f" {_quote(row['description'])}" if row["description"] else "") \
+                + (f" {row['elements']}" if row.get("elements") in ("interfaces", "exchanges") else "") \
                 + f" of {', '.join(_list(row['of']))}" + (f" where {row['where']}" if row["where"] else "") \
                 + (f" carrier {row['carrier']}" if row["carrier"] else "")
     elif kind == "measures":

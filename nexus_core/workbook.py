@@ -762,7 +762,7 @@ class Converter:
         out = []
         w = out.append
         title = self.metadata.get("Title") or self.metadata.get("Case study name") or self.metadata.get("Case Study Name") or ""
-        w(f"// Converted from the workbook '{self.path.name}' of the old NIS.")
+        w(f"# Converted from the workbook '{self.path.name}' of the old NIS.")
         w(f"model {self.ident(self.name)}" + (f" {quoted(title)}" if title else ""))
         for key, value in self.metadata.items():
             w(f"    @{self.ident(key.split(',')[0].lower().replace(' ', '_'))} = {quoted(value)}")
@@ -963,7 +963,7 @@ class Converter:
         w(head + " {")
         inner = pad + "    "
         if p.cloned:
-            w(inner + f"// a copy of {p.cloned}")
+            w(inner + f"# a copy of {p.cloned}")
         if p.side in ("local", "environment", "externalenvironment", "external") and \
                 p.side != (above.side if above is not None and above.side else "local"):
             w(inner + f"scope {p.side}")

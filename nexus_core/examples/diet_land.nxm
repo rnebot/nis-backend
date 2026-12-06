@@ -1,17 +1,17 @@
-// What the evaluation is for: a system has a demand, its processors say what that demand
-// needs in flows and funds, all the way down, and what is needed is set against what there is.
-//
-// Here a society eats a given amount of food. Part is grown at home, the rest is bought. The
-// land of the food bought is not in the country: buying moves the need of land elsewhere, it
-// does not remove it. Seen from inside, a society that buys nearly everything looks light on
-// its land; with the land abroad counted, it is not.
+# What the evaluation is for: a system has a demand, its processors say what that demand
+# needs in flows and funds, all the way down, and what is needed is set against what there is.
+#
+# Here a society eats a given amount of food. Part is grown at home, the rest is bought. The
+# land of the food bought is not in the country: buying moves the need of land elsewhere, it
+# does not remove it. Seen from inside, a society that buys nearly everything looks light on
+# its land; with the land abroad counted, it is not.
 
 carrier Food [t]
 carrier Land [ha]
 
-// No number here is known exactly. A spread says how far the true one may be from the one
-// written; solving with samples then tells each result as a range, and each limit with the
-// chance of going beyond it.
+# No number here is known exactly. A spread says how far the true one may be from the one
+# written; solving with samples then tells each result as a range, and each limit with the
+# chance of going beyond it.
 parameter demand         : number = 1000 spread 5 [%] "Food the society eats in a year, t"
 parameter own_share      : number in [0, 1] = 0.4 "Share of the food grown at home"
 parameter land_available : number = 500 "Arable land of the country, ha"
@@ -36,10 +36,10 @@ boundary processor FarmsAbroad "Who grows the food that is bought" {
     fund land : Land [ha]
 }
 
-// Nature. There is one of what is inside the system and one of what is outside, always,
-// written or not. Writing it gives it its inputs and outputs, and a place for the limit of
-// what there is. No exchange is written: the land the farms hold is taken from the nature of
-// where they are.
+# Nature. There is one of what is inside the system and one of what is outside, always,
+# written or not. Writing it gives it its inputs and outputs, and a place for the limit of
+# what there is. No exchange is written: the land the farms hold is taken from the nature of
+# where they are.
 nature processor Countryside "The land of the country" {
     fund land : Land [ha]
     limit land <= land_available "The arable land of the country"
@@ -48,21 +48,21 @@ boundary nature processor LandAbroad "The land of who sells the food" {
     fund land : Land [ha]
 }
 
-// The demand sets what each provider grows ...
+# The demand sets what each provider grows ...
 exchange Society.Farms.food -> Society.Households.food origin own_share
 exchange FarmsAbroad.food -> Society.Households.food origin 1 - own_share
-// ... and what is grown sets the land it takes, hectares per tonne
+# ... and what is grown sets the land it takes, hectares per tonne
 scale Society.Farms.food -> Society.Farms.land by land_home
 scale FarmsAbroad.food -> FarmsAbroad.land by land_abroad
 
-// All the land the diet takes, wherever it is
+# All the land the diet takes, wherever it is
 processor Footprint {
     fund land : Land [ha]
 }
 part Society of Footprint
 part FarmsAbroad of Footprint
 
-// The land of the diet, anywhere, against the same land: what buying hides
+# The land of the diet, anywhere, against the same land: what buying hides
 limit Footprint.land <= land_available "The land the diet takes, against the land of the country"
 
 benchmark LandLimit feasibility {
@@ -78,8 +78,8 @@ indicator land_of_the_diet = Footprint.land / land_available benchmarks LandLimi
 scenario Autarky "Everything grown at home" { own_share = 1 }
 scenario Outsourced "Nearly everything bought" { own_share = 0.1 }
 
-// Many cases at once: how much is grown at home against how much is eaten. Each case is
-// solved like a scenario, and the Variations page tells which of them keep the limits.
+# Many cases at once: how much is grown at home against how much is eaten. Each case is
+# solved like a scenario, and the Variations page tells which of them keep the limits.
 variation DietAndShare "What is eaten, and the share of it grown at home" {
     demand from 600 to 1400 step 200
     own_share in 0.1, 0.25, 0.4, 0.6, 1

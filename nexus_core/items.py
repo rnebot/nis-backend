@@ -106,7 +106,8 @@ def listing(directory):
         {"name": r["name"], "formula": r["text"], "unit": r["unit"], "benchmarks": r.get("benchmarks") or "",
          "description": r["description"], "line": r["line"], "file": r["file"]} for r in rows("indicators")])
     found["selections"] = (["name", "processors", "of which", "seen as", "size", "description"], [
-        {"name": r["name"], "processors": r["selectors"], "of which": r["condition"], "seen as": r["carrier"],
+        {"name": r["name"], "processors": (r.get("elements") + " of " if r.get("elements") not in (None, "", "processors") else "") + r["selectors"],
+         "of which": r["condition"], "seen as": r["carrier"],
          "size": r["size"], "description": r["description"], "line": r["line"], "file": r["file"]} for r in rows("selections")])
     found["claims"] = (["name", "words", "stakeholders", "asserts", "by"], [
         {"name": r["name"], "words": r["words"], "stakeholders": r["stakeholders"], "asserts": r["text"],

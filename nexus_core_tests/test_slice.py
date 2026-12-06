@@ -1783,7 +1783,7 @@ def test_a_workbook_of_the_old_nis_becomes_a_model_that_builds_and_solves(tmp_pa
     target = tmp_path / "scalings.nxm"
     text, issues = workbook.convert(source / "14_processor_scalings_example.xlsx", target)
     assert not [i for i in issues if i[0] == "error"]
-    assert "// a copy of Aubergine" in text             # a clone is a processor of its own
+    assert "# a copy of Aubergine" in text             # a clone is a processor of its own
     summary, value, _ = solved(target)
     assert value["AR1.LU"] == 213 and abs(value["AR1.MCR1.LU"] - 0.06 * 213) < 1e-9
     assert abs(value["AR1.MCR1.Aubergine.K_req"] - 0.06 * 213 * 0.15 * 338.297333333333) < 1e-6
@@ -1974,7 +1974,7 @@ indicator how_many = count("land", Fields) + count("water", Thirsty)
     assert part["members"] == ["Region.Town", "Region.Upper"] and part["spec"]["carrier"] == "Water"
     # A condition that reads what is not stated of a processor is told
     (tmp_path / "m.nxm").write_text(path.read_text().replace('level == "n-1"', 'colour == "red"'))
-    assert any("is not something stated of a processor" in i["message"] for i in build(tmp_path / "m.nxm")["issues"])
+    assert any("is not something stated here" in i["message"] for i in build(tmp_path / "m.nxm")["issues"])
 
 
 def test_engines_say_what_they_accept_and_answer_with_provenance(tmp_path):
@@ -2035,7 +2035,7 @@ selection Cycle of Town.*
         engines.ask(directory, "loops", {"processors": ["Town.Works"]})
     # Taken literally: text under a comment of where it came from, which builds
     text = engines.literal(answer)
-    assert text.startswith("\n// From Loops (native, ")
+    assert text.startswith("\n# From Loops (native, ")
     (tmp_path / "m.nxm").write_text(path.read_text() + text)
     again = build(tmp_path / "m.nxm")
     assert again["build_id"], again["issues"]
@@ -2484,3 +2484,70 @@ matrix Farms of Region.* { yield, yield_gap, per_metre, soil, altitude, land }
     from nexus_core import sheets
     kinds = [s["kind"] for s in sheets.SHEETS]
     assert kinds.index("matrices") == kinds.index("indicators") + 1
+
+
+def test_a_comment_starts_with_a_hash(tmp_path):
+    """# to the end of the line; the older // is still read; what is between quotes is not a comment."""
+    path = model(tmp_path, """
+# A town and its land
+carrier Land [ha]     # in hectares
+// the older mark is still read
+processor Town "A place # with a hash in its words" {
+    fund land : Land   # what it holds
+    land = 12
+}
+/* and several
+   lines */
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    solve(directory, "base")
+    assert values(directory) == {"Town.land": 12}
+    town = next(p for p in store.rows(store.read_table(directory, "processors")) if p["name"] == "Town")
+    assert town["description"] == "A place # with a hash in its words"
+
+
+def test_a_selection_of_interfaces_and_of_exchanges(tmp_path):
+    path = model(tmp_path, """
+carrier Water [m3]
+carrier Rain in Water [m3]
+carrier Food [t]
+processor Region {
+    processor Farm { flow in rain : Rain
+        flow in tap : Water
+        flow out food : Food
+        fund crew : Food
+        rain = 30
+        tap = 10
+        food = 4 }
+    processor Town { flow in tap : Water
+        flow in food : Food
+        tap = 50 }
+}
+processor Abroad { flow in food : Food }
+exchange Region.Farm.food -> Region.Town.food share 0.75
+exchange Region.Farm.food -> Abroad.food rest
+selection Thirst "Water taken" interfaces of Region..* where direction == "in" and of("Water")
+selection Sold exchanges of Region..* where leaving
+selection Kept exchanges of Region..* where inside and of("Food")
+indicator water_taken = total(Thirst) [m3]
+indicator how_many = count(Thirst)
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    declared = {s["name"]: s for s in store.rows(store.read_table(directory, "selections"))}
+    assert declared["Thirst"]["elements"] == "interfaces"
+    assert declared["Thirst"]["names"] == "Region.Farm.rain; Region.Farm.tap; Region.Town.tap" and declared["Thirst"]["size"] == 3
+    assert declared["Sold"]["names"] == "Region.Farm.food -> Abroad.food" and declared["Sold"]["elements"] == "exchanges"
+    assert declared["Kept"]["names"] == "Region.Farm.food -> Region.Town.food"
+    told = {i["name"]: i["value"] for i in solve(directory, "base")["indicators"]}
+    assert told == {"water_taken": 90, "how_many": 3}
+    from nexus_core import selections, sheets
+    part = selections.resolve(directory, {"selection": "Sold"})
+    assert part["elements"] == {"kind": "exchanges", "names": ["Region.Farm.food -> Abroad.food"]}
+    assert part["members"] == ["Abroad", "Region.Farm"]
+    read = sheets.read(path.read_text())["selections"]
+    assert [r["elements"] for r in read] == ["interfaces", "exchanges", "exchanges"]
+    assert sheets.write(path.read_text(), None, "selections", read) == path.read_text()

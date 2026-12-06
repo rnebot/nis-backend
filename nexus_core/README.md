@@ -154,10 +154,10 @@ also questions of a part of the model (`account`, `taken` among the engines).
 
 ## Exchanges: share, origin, amount, rest
 
-    exchange Farm.milk -> Shop.milk share 0.1         // a share of what the farm gives
-    exchange Farm.milk -> Shop.milk origin 1          // a share of what the shop takes
-    exchange Farm.milk -> Shop.milk amount 8400 [L]   // an amount
-    exchange Farm.milk -> Plant.milk rest             // what the other exchanges of the farm leave
+    exchange Farm.milk -> Shop.milk share 0.1         # a share of what the farm gives
+    exchange Farm.milk -> Shop.milk origin 1          # a share of what the shop takes
+    exchange Farm.milk -> Shop.milk amount 8400 [L]   # an amount
+    exchange Farm.milk -> Plant.milk rest             # what the other exchanges of the farm leave
 
 The arrow is the way the flow goes, always. What is known of it may sit at either end: `share`
 computes the receiver from the provider, `origin` the provider's exchange from the receiver.
@@ -322,9 +322,9 @@ old NIS against the results of the converted model, value by value.
 
 What the analysis commands said is in the model, and the solver gives what they ask:
 
-    solving { observers obs1, obs2  missing zero  aggregation upper }   // for all the model
-    scenario S { p = 2  solving { observers obs2, obs1 } }               // what S does otherwise
-    indicator yield local = Food_out / land        // one value for each processor that has both
+    solving { observers obs1, obs2  missing zero  aggregation upper }   # for all the model
+    scenario S { p = 2  solving { observers obs2, obs1 } }               # what S does otherwise
+    indicator yield local = Food_out / land        # one value for each processor that has both
     matrix use "End use" of Region.* scope internal { food, land, yield }
 
 A run may still say otherwise (`--observers`, `--missing` ...). Local indicators go to
@@ -377,6 +377,18 @@ and what it has: `has("interface")`, `takes("Carrier")`, `gives("Carrier")`, `ho
 `or`, `not` and compared with `==`, `!=`, `<`, `>`. This is what the expressions of the old NIS
 were used for in indicators, said as a statement of its own, so that the same part can be used
 in several places.
+
+A selection may be of interfaces or of exchanges instead of processors:
+
+    selection Thirst interfaces of Region..* where direction == "in" and of("Water")
+    selection Trade exchanges of Region..* where crossing and of("Food")
+
+Of interfaces, the condition is read once for each interface of the processors named: its
+`interface` (name), `carrier`, `role`, `direction`, `unit`, `of("Carrier")` (a kind counts), and
+all that is said of its processor. Of exchanges, once for each exchange that touches them:
+`carrier`, `provider`, `receiver`, `kind`, whether it is `inside` (both ends among them),
+`crossing`, `entering` or `leaving`, `of("Carrier")`, `leaves("Region")`, `enters("Region")`.
+`total(Thirst)` adds up the interfaces of a selection of interfaces.
 
 An indicator puts an interface together over a selection by its name:
 
@@ -494,7 +506,7 @@ A case study may hold several models: every text of it that no other text import
 They are different ways to the same end, and may differ in their processors, not only in their
 numbers. What lets them be compared is a text they all import, with:
 
-    measure energy_used [MJ] "Energy it takes in a year"          // a number with an agreed name
+    measure energy_used [MJ] "Energy it takes in a year"          # a number with an agreed name
     indicator energy_per_m3 = energy_used / water_delivered [MJ/m3] benchmarks Effort
     claim RightToWater "Everyone has 100 litres a day" by Residents : per_person >= 36.5 [m3]
 

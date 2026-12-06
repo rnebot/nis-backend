@@ -1,10 +1,10 @@
-// The dairy farm from the core draft, written as statements.
-// All numbers are illustrative.
+# The dairy farm from the core draft, written as statements.
+# All numbers are illustrative.
 
 model DairyExample "Dairy farm worked example"
     @author = "draft"
 
-// --- Sources and references -------------------------------------------------
+# --- Sources and references -------------------------------------------------
 
 reference FarmSurvey2020 bibliographic "Illustrative farm survey"
 reference FarmRegion geographic "Illustrative region"
@@ -12,7 +12,7 @@ source FarmTables table "tables/farm_2020.csv" cite FarmSurvey2020
 source LcaDb database "lca://background"
 source NationalStats statistic "stats://agriculture"
 
-// --- Parameters and scenarios -----------------------------------------------
+# --- Parameters and scenarios -----------------------------------------------
 
 parameter soy_share : number in [0, 1] = 0.3 "Share of feed that is imported soy"
 parameter manure_to_fields : number in [0, 1] = 0.6
@@ -21,7 +21,7 @@ scenario MoreSoy "Higher reliance on imported feed" {
     soy_share = 0.5
 }
 
-// --- Classifications ---------------------------------------------------------
+# --- Classifications ---------------------------------------------------------
 
 taxonomy Commodities "Provider's commodity codes" from NationalStats {
     C0111 "Raw milk"
@@ -41,7 +41,7 @@ reclassify CommodityToFood from Commodities to FoodGroups {
     C0112 -> cheese weight 0.1
 }
 
-// --- Facets and carriers ----------------------------------------------------
+# --- Facets and carriers ----------------------------------------------------
 
 facet mass     [kg]  intrinsic additive
 facet protein  [kg]  intrinsic additive
@@ -59,7 +59,7 @@ carrier Maize in Feed [t] { facets mass, protein }
 carrier Milk      [L]    { facets protein, energy, value }
 carrier Manure    [t]    { facets mass, nitrogen, energy }
 
-// --- Frames -----------------------------------------------------------------
+# --- Frames -----------------------------------------------------------------
 
 frame ProteinNet {
     facet protein
@@ -69,7 +69,7 @@ frame ProteinNet {
     time 2020
 }
 
-// --- Reprojectors -----------------------------------------------------------
+# --- Reprojectors -----------------------------------------------------------
 
 reprojector ManureN intrinsic "Nitrogen content of manure" {
     from Manure [t]
@@ -108,7 +108,7 @@ reprojector MilkAsFood reclassification "Commodity code to food group" {
     properties local conserved commutes non-invertible
 }
 
-// --- Processors -------------------------------------------------------------
+# --- Processors -------------------------------------------------------------
 
 hierarchy Sectors "Economic sectors"
 
@@ -189,7 +189,7 @@ instance DairyExpansion of DairyCowUnit
 
 part Digester of Agriculture in Sectors weight 1
 
-// --- Exchanges: a join on the feed, a split on the manure -------------------
+# --- Exchanges: a join on the feed, a split on the manure -------------------
 
 exchange Agriculture.OwnCrops.feed -> Agriculture.DairyFarm.feed origin 1 - soy_share
 exchange SoyImports.feed -> Agriculture.DairyFarm.feed origin soy_share
@@ -204,14 +204,14 @@ exchange DairyExpansion::milk -> DairyPlant.milk
 scale Agriculture.DairyFarm.herd -> Agriculture.DairyFarm.labour by 45
 remainder Agriculture.DairyFarm.manure is unassigned
 
-// --- Readings: each receiver in its own terms -------------------------------
+# --- Readings: each receiver in its own terms -------------------------------
 
 read Agriculture.Fields.manure as Manure.nitrogen [kg] using ManureN
 read Digester.manure as Manure.energy [MJ] using ManureEnergy
 read DairyPlant.milk as frame ProteinNet using MilkProtein
 read Agriculture.DairyFarm.feed as facet land using SoyLand
 
-// --- Allocation: an analysis choice -----------------------------------------
+# --- Allocation: an analysis choice -----------------------------------------
 
 allocation ByValue of Agriculture.DairyFarm by value {
     milk = 0.85
@@ -219,7 +219,7 @@ allocation ByValue of Agriculture.DairyFarm by value {
 }
 allocation ByProtein of Agriculture.DairyFarm by protein
 
-// --- Observations: constraints in the source's own terms --------------------
+# --- Observations: constraints in the source's own terms --------------------
 
 observe Agriculture.DairyFarm.milk = 840000 [L] at 2020 from FarmTables
 
@@ -233,7 +233,7 @@ observe MilkProteinSupply: DairyPlant.milk + DairyExpansion::milk
 
 observe any Agriculture..* : feed from NationalStats column "feed_use" reading gross
 
-// --- Analysis ---------------------------------------------------------------
+# --- Analysis ---------------------------------------------------------------
 
 benchmark ProteinAdequacy desirability {
     [0, 30) [kg] low "Below requirement"

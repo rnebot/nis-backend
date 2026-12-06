@@ -1,14 +1,14 @@
-// Dairy farms of a region. The farms are not written here: a table lists
-// them and a second table carries their numbers. All values are illustrative.
+# Dairy farms of a region. The farms are not written here: a table lists
+# them and a second table carries their numbers. All values are illustrative.
 
 model DairyRegion "Dairy farms of a region, instantiated from a table"
 
-// --- Data gathering: where the tables are ------------------------------------
+# --- Data gathering: where the tables are ------------------------------------
 
 source FarmList table "tables/farms.csv"
 source FarmData table "tables/farm_data_2020.csv"
 
-// --- Parameters and scenarios -------------------------------------------------
+# --- Parameters and scenarios -------------------------------------------------
 
 parameter soy_share : number in [0, 1] = 0.3 "Share of feed that is imported soy"
 parameter manure_to_fields : number in [0, 1] = 0.6 "Share of manure spread on fields"
@@ -24,7 +24,7 @@ scenario BiogasFirst "Most manure goes to the digester" {
     manure_to_fields = 0.2
 }
 
-// --- Carriers ------------------------------------------------------------------
+# --- Carriers ------------------------------------------------------------------
 
 carrier Cow    [head] technosphere
 carrier Land   [ha]   biosphere
@@ -35,7 +35,7 @@ carrier Milk   [L]
 carrier Manure [t]
 carrier Energy [MJ]
 
-// --- The blueprint: one farm, per head -----------------------------------------
+# --- The blueprint: one farm, per head -----------------------------------------
 
 archetype processor DairyFarmUnit "Profile of one dairy farm" {
     fund herd : Cow [head]
@@ -49,7 +49,7 @@ archetype processor DairyFarmUnit "Profile of one dairy farm" {
     manure = manure_per_head * herd
 }
 
-// --- The region ----------------------------------------------------------------
+# --- The region ----------------------------------------------------------------
 
 processor Region "Sum of its farms and of its own crops" {
     fund herd : Cow [head]
@@ -83,11 +83,11 @@ boundary processor SoyImports "Soy grown outside the region" {
     flow out feed : Soy [t]
 }
 
-// --- Model construction from data: one farm per row ---------------------------
+# --- Model construction from data: one farm per row ---------------------------
 
 population Farms of DairyFarmUnit from FarmList key "farm" in Region
 
-// --- Feeding data into the model ------------------------------------------------
+# --- Feeding data into the model ------------------------------------------------
 
 feed Farms from FarmData key "farm" at 2020 {
     herd = column "herd"
@@ -95,7 +95,7 @@ feed Farms from FarmData key "farm" at 2020 {
     milk = column "milk_per_head"
 }
 
-// --- Exchanges -----------------------------------------------------------------
+# --- Exchanges -----------------------------------------------------------------
 
 exchange Farms::milk -> DairyPlant.milk
 exchange Farms::manure -> Region.Fields.manure share manure_to_fields
@@ -104,7 +104,7 @@ exchange Farms::manure -> Digester.manure share 1 - manure_to_fields
 exchange Region.OwnCrops.feed -> Region.feed origin 1 - soy_share
 exchange SoyImports.feed -> Region.feed origin soy_share
 
-// --- Analysis ------------------------------------------------------------------
+# --- Analysis ------------------------------------------------------------------
 
 indicator MilkPerCow = Region.milk / Region.herd [L/head] "Average yield of the region"
 indicator ImportedFeedShare = SoyImports.feed / Region.feed

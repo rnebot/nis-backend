@@ -1,5 +1,5 @@
-// One farm over three years: what holds in a year is written "at" that year,
-// and what holds always is written once. All values are illustrative.
+# One farm over three years: what holds in a year is written "at" that year,
+# and what holds always is written once. All values are illustrative.
 
 model DairyYears "A farm and its buyers over three years"
 

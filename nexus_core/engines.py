@@ -371,9 +371,9 @@ def _brightway_ask(directory, part, options):
                   f"and has {found['nature']} exchanges with nature"
         top = inputs[:int(options.get("keep") or 8)]
         names = [re.sub(r"\W+", "_", i["name"]).strip("_")[:40] for i in top]
-        text = f"// {len(inputs) - len(top)} smaller inputs are left out\n" if len(inputs) > len(top) else ""
-        text += f"// per {chosen['unit']} of '{chosen['name']}' ({chosen['code']})\n" + "\n".join(
-            f"//   {n} = {i['amount']:g} [{i['unit']}]" for n, i in zip(names, top)) + "\n"
+        text = f"# {len(inputs) - len(top)} smaller inputs are left out\n" if len(inputs) > len(top) else ""
+        text += f"# per {chosen['unit']} of '{chosen['name']}' ({chosen['code']})\n" + "\n".join(
+            f"#   {n} = {i['amount']:g} [{i['unit']}]" for n, i in zip(names, top)) + "\n"
     return {"summary": summary, "tables": tables, "text": text, "engine_version": found.get("version", "")}
 
 
@@ -575,7 +575,7 @@ def literal(answer, reference=""):
     """The answer as text for a model, under a comment that says where it came from."""
     if not (answer.get("text") or "").strip():
         raise EngineError("This answer has nothing that can be written into a model; keep it by reference")
-    head = f"// From {said(answer['provenance'])}" + (f"; kept as {reference}" if reference else "")
+    head = f"# From {said(answer['provenance'])}" + (f"; kept as {reference}" if reference else "")
     return f"\n{head}\n{answer['text'].rstrip()}\n"
 
 

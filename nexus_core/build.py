@@ -219,16 +219,17 @@ class Builder:
                 "name": processor["name"], "path": processor["path"], "depth": processor["path"].count("."),
                 "boundary": bool(processor["boundary"]), "attributes": attributes}
 
-    def holds_of(self, tree, processor, facts, obj):
-        """The value of the condition of a selection for one processor."""
+    def holds_of(self, tree, processor, facts, obj, more=None):
+        """The value of the condition of a selection for one processor; or, with "more", for one
+        interface or one exchange: its own functions, beside or in place of those of a processor."""
         k = tree[0]
-        say = lambda t: self.holds_of(t, processor, facts, obj)
+        say = lambda t: self.holds_of(t, processor, facts, obj, more)
         if k in ("num", "bool", "str", "code"):
             return tree[1]
         if k == "name":
             if tree[1] not in facts or tree[1] == "attributes":
-                raise ValueError(f"'{tree[1]}' is not something stated of a processor "
-                                 f"(level, system, scope, kind, group, name, path, depth)")
+                raise ValueError(f"'{tree[1]}' is not something stated here; there are: "
+                                 + ", ".join(sorted(k for k in facts if k != "attributes")))
             return facts[tree[1]]
         if k == "not":
             return not say(tree[1])
@@ -248,47 +249,95 @@ class Builder:
             return {"+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b, "/": lambda: a / b}[tree[1]]()
         if k == "call":
             arguments = [say(t) for t in tree[2]]
-            own = self.proc_interfaces[processor["id"]]
-            of = lambda carrier, test: any(test(i) and self.narrower(i["carrier"], carrier) for i in own.values())
             calls = {
-                "has": lambda name: name in own,
-                "takes": lambda c: of(c, lambda i: i["role"] == "flow" and i["direction"] == "in"),
-                "gives": lambda c: of(c, lambda i: i["role"] == "flow" and i["direction"] == "out"),
-                "holds": lambda c: of(c, lambda i: i["role"] != "flow"),
-                "within": lambda path: processor["path"].startswith(str(path) + "."),
-                "attr": lambda key: str(facts["attributes"].get(key, "")),
                 "startswith": lambda text, start: str(text).startswith(str(start)),
                 "contains": lambda text, part: str(part) in str(text),
             }
+            if processor is not None:
+                own = self.proc_interfaces[processor["id"]]
+                of = lambda carrier, test: any(test(i) and self.narrower(i["carrier"], carrier) for i in own.values())
+                calls.update({
+                    "has": lambda name: name in own,
+                    "takes": lambda c: of(c, lambda i: i["role"] == "flow" and i["direction"] == "in"),
+                    "gives": lambda c: of(c, lambda i: i["role"] == "flow" and i["direction"] == "out"),
+                    "holds": lambda c: of(c, lambda i: i["role"] != "flow"),
+                    "within": lambda path: processor["path"].startswith(str(path) + "."),
+                    "attr": lambda key: str(facts["attributes"].get(key, "")),
+                })
+            calls.update(more or {})
             if tree[1] not in calls:
                 raise ValueError(f"'{tree[1]}' is not known here; there are: {', '.join(calls)}")
             return calls[tree[1]](*arguments)
         raise ValueError("The condition of a selection is made of comparisons, and, or, not and its own functions")
 
     def build_selections(self):
-        """The named parts of the model: for each, the processors it names."""
+        """The named parts of the model: for each, what it names. A selection is of processors
+        when nothing else is said; it may be of interfaces (those of the processors named, of which
+        the condition holds) or of exchanges (those that touch the processors named)."""
         from .solve import selected
-        self.selections, self.selection_sets = [], {}
+        self.selections, self.selection_sets, self.selection_vars = [], {}, {}
+        inside_of = lambda path, whole: path == str(whole) or path.startswith(str(whole) + ".")
         live = {p["path"]: p for p in self.processors if not p["archetype"]}
         for s in self.statements("Selection"):
             paths = set()
             for selector in s.selectors:
                 paths |= set(selected(selector, list(live)))
-            if s.condition is not None:
-                tree = ex.convert(s.condition)
-                try:
-                    paths = {p for p in paths if self.holds_of(tree, live[p], self.facts_of(live[p]), s)}
-                except (ValueError, TypeError, KeyError, ZeroDivisionError) as e:
-                    self.issue(ERROR, f"Selection '{s.name}': {e}", s)
-                    paths = set()
+            elements = s.elements or "processors"
+            tree = ex.convert(s.condition) if s.condition is not None else None
+            only = s.carrier.name if s.carrier is not None else ""
+            names = []                  # of interfaces or exchanges, when it is of those
+            try:
+                if elements == "processors":
+                    if tree is not None:
+                        paths = {p for p in paths if self.holds_of(tree, live[p], self.facts_of(live[p]), s)}
+                elif elements == "interfaces":
+                    owners, variables = set(), []
+                    for p in sorted(paths):
+                        facts = self.facts_of(live[p])
+                        for i in self.proc_interfaces[live[p]["id"]].values():
+                            mine = {**facts, "interface": i["name"], "carrier": i["carrier"], "role": i["role"],
+                                    "direction": i["direction"], "unit": i["unit"]}
+                            more = {"of": lambda c, i=i: self.narrower(i["carrier"], str(c))}
+                            if only and not self.narrower(i["carrier"], only):
+                                continue
+                            if tree is None or self.holds_of(tree, live[p], mine, s, more):
+                                names.append(f"{p}.{i['name']}")
+                                owners.add(p)
+                                if i["var"] >= 0:
+                                    variables.append(i["var"])
+                    paths = owners
+                    self.selection_vars[s.name] = variables
+                else:
+                    owners = set()
+                    for e in self.exchanges:
+                        a, b = e["provider_node"] in paths, e["receiver_node"] in paths
+                        if not (a or b) or (only and not self.narrower(e["carrier"], only)):
+                            continue
+                        mine = {"carrier": e["carrier"], "provider": e["provider_node"], "receiver": e["receiver_node"],
+                                "provider_interface": e["provider_interface"], "receiver_interface": e["receiver_interface"],
+                                "kind": e["kind"], "inside": a and b, "crossing": a != b,
+                                "entering": b and not a, "leaving": a and not b}
+                        more = {"of": lambda c, e=e: self.narrower(e["carrier"], str(c)),
+                                "leaves": lambda whole, e=e: inside_of(e["provider_node"], whole),
+                                "enters": lambda whole, e=e: inside_of(e["receiver_node"], whole)}
+                        if tree is None or self.holds_of(tree, None, mine, s, more):
+                            names.append(f"{e['provider_node']}.{e['provider_interface']} -> "
+                                         f"{e['receiver_node']}.{e['receiver_interface']}")
+                            owners |= {e["provider_node"], e["receiver_node"]} & set(live)
+                    paths = owners
+            except (ValueError, TypeError, KeyError, ZeroDivisionError) as e:
+                self.issue(ERROR, f"Selection '{s.name}': {e}", s)
+                paths, names = set(), []
             if not paths:
-                self.issue(WARNING, f"Selection '{s.name}' names no processor", s)
+                self.issue(WARNING, f"Selection '{s.name}' names " + ("no processor" if elements == "processors"
+                                                                       else f"no {elements[:-1]}"), s)
             self.selection_sets[s.name] = sorted(paths)
             self.selections.append({
                 "name": s.name, "description": s.description or "", "selectors": ", ".join(s.selectors),
                 "condition": self.source_text(s.condition) if s.condition is not None else "",
-                "carrier": s.carrier.name if s.carrier is not None else "", "members": ", ".join(sorted(paths)),
-                "size": len(paths), "line": self.line(s), "file": self.file(s)})
+                "carrier": only, "members": ", ".join(sorted(paths)),
+                "elements": elements, "names": "; ".join(names),
+                "size": len(paths) if elements == "processors" else len(names), "line": self.line(s), "file": self.file(s)})
 
     def over_sets(self, tree, obj):
         """An expression with what it asks of many processors written out: total("land",
@@ -297,6 +346,20 @@ class Builder:
         from .solve import selected
         if not isinstance(tree, list):
             return tree
+        if tree and tree[0] == "call" and tree[1] in SET_FUNCTIONS and len(tree[2]) == 1 \
+                and tree[2][0][0] == "name" and tree[2][0][1] in getattr(self, "selection_vars", {}):
+            # total(Thirst): over the interfaces a selection of interfaces names
+            found = [["var", v] for v in self.selection_vars[tree[2][0][1]]]
+            if not found:
+                return ["num", 0.0 if tree[1] in ("total", "count") else float("nan")]
+            if tree[1] == "count":
+                return ["num", float(len(found))]
+            if tree[1] in ("least", "greatest"):
+                return found[0] if len(found) == 1 else ["call", "min" if tree[1] == "least" else "max", found, {}]
+            added = found[0]
+            for one in found[1:]:
+                added = ["bin", "+", added, one]
+            return added if tree[1] == "total" else ["bin", "/", added, ["num", float(len(found))]]
         if tree and tree[0] == "call" and tree[1] in SET_FUNCTIONS:
             arguments = tree[2]
             part = arguments[1] if len(arguments) > 1 else None
@@ -1931,7 +1994,7 @@ class Builder:
                    period="s", text="s", line="i", file="s"))
         table("selections", self.selections,
               dict(name="s", description="s", selectors="s", condition="s", carrier="s", members="s", size="i",
-                   line="i", file="s"))
+                   elements="s", names="s", line="i", file="s"))
         table("stakeholders", self.stakeholders, dict(name="s", description="s", line="i", file="s"))
         table("geolayers", self.geolayers,
               dict(name="s", description="s", source="s", key="s", selector="s", columns="s", line="i", file="s"))

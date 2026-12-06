@@ -95,7 +95,7 @@ def test_rename_processor_follows_every_reference():
     assert "exchange Valley.Maize.feed -> Valley.feed origin 1 - soy_share" in text
     assert "indicator CropLandShare = Valley.Maize.land / Valley.land" in text
     assert "population Farms of DairyFarmUnit from FarmList key \"farm\" in Valley" in text
-    assert "// --- The region" in text, "comments stay"
+    assert "# --- The region" in text, "comments stay"
     builds(text)
 
 
@@ -158,7 +158,7 @@ def test_delete_refuses_what_a_population_needs():
     with pytest.raises(EditError, match="delete it first"):
         apply(REGION, [{"op": "delete", "items": [{"node": "DairyFarmUnit"}]}])
     text = apply(REGION, [{"op": "delete", "items": [{"node": "Region.Farms"}]}])
-    assert "population" not in text.split("// --- Model construction")[1].split("// ---")[0]
+    assert "population" not in text.split("# --- Model construction")[1].split("# ---")[0]
     assert "feed Farms" not in text and "Farms::" not in text
 
 
@@ -693,7 +693,7 @@ def test_sheet_of_selections():
     text = 'carrier Land [ha]\nprocessor Region {\n    processor Farm { fund land : Land }\n}\n' \
            'selection Fields "With land" of Region..*, ..Farm where holds("Land") and level != "n" carrier Land\n'
     read = sheets.read(text)
-    assert read["selections"] == [{"name": "Fields", "description": "With land", "of": "Region..*, ..Farm",
+    assert read["selections"] == [{"name": "Fields", "description": "With land", "elements": "", "of": "Region..*, ..Farm",
                                    "where": 'holds("Land") and level != "n"', "carrier": "Land"}]
     assert sheets.check(text, None, "selections", read["selections"]) == []
     assert sheets.write(text, None, "selections", read["selections"]) == text

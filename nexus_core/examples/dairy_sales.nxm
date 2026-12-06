@@ -1,6 +1,6 @@
-// What is known of an exchange is not always its share. Here the shop's sales are known
-// as an amount, by two observers who disagree, and the plant takes the rest. The solver
-// works the shares out backwards. All values are illustrative.
+# What is known of an exchange is not always its share. Here the shop's sales are known
+# as an amount, by two observers who disagree, and the plant takes the rest. The solver
+# works the shares out backwards. All values are illustrative.
 
 model DairySales "A farm, a plant and a shop whose sales are known"
 
@@ -32,7 +32,7 @@ processor Shop {
     milk = 80000 from Survey
 }
 
-// All the milk of the shop comes from the farm: the amount is what the shop takes
+# All the milk of the shop comes from the farm: the amount is what the shop takes
 exchange Farm.milk -> Shop.milk origin 1
 exchange Farm.milk -> Plant.milk rest
 
