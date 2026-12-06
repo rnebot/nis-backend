@@ -560,6 +560,8 @@ def graph(build_id: str, limit: int = Query(400, ge=1, le=5000)):
         nodes.append({"id": p["path"], "parent": parent, "label": p["name"],
                       "kind": "boundary" if p["boundary"] else "processor",
                       "nature": bool(p.get("nature")),
+                      # The system it is of, and whether it stands outside that system
+                      "system": p.get("system") or "", "side": p.get("side") or "",
                       "description": p["description"], "line": p["line"], "file": p["file"],
                       "interfaces": by_processor.get(p["id"], [])})
     for pop in store.rows(store.read_table(directory, "populations")):
@@ -568,7 +570,7 @@ def graph(build_id: str, limit: int = Query(400, ge=1, le=5000)):
         nodes.append({"id": pop["node"], "parent": parent, "label": pop["name"], "kind": pop["kind"],
                       "description": pop["description"], "line": pop["line"], "file": pop["file"],
                       "archetype": archetype["path"], "archetype_file": archetype["file"],
-                      "size": pop["size"],
+                      "size": pop["size"], "system": pop.get("system") or "", "side": pop.get("side") or "",
                       "interfaces": by_processor.get(archetype["id"], [])})
     nodes.sort(key=lambda n: (n["id"].count("."), n["id"]))
     truncated = len(nodes) > limit

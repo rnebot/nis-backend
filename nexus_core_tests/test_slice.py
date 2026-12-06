@@ -2391,3 +2391,28 @@ limit Town.Homes.water <= 150 [m3] "The pipe to the homes"
     answer = engines.ask(directory, "share", {})
     assert answer["shape"] == "split" and "1 with less than is claimed" in answer["summary"]
     assert len(answer["tables"][1]["rows"]) == 3 and answer["tables"][1]["columns"][3:7] == list(sharing.RULES)
+
+
+def test_each_system_sees_the_others_as_outside(tmp_path):
+    """Two systems in one model: what sits in one is external to the other, and the other way round."""
+    path = model(tmp_path, """
+carrier Land [ha]
+processor Spain { system Spain
+    fund land : Land
+    land = 100 }
+processor France { system France
+    fund land : Land
+    land = 40 }
+boundary processor Abroad { system Spain
+    fund land : Land
+    land = 7 }
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    where = {r["system"]: r for r in solve(directory, "base")["where"] if r["carrier"] == "Land"}
+    assert (where["Spain"]["internal"], where["Spain"]["external"]) == (100, 47)
+    assert (where["France"]["internal"], where["France"]["external"]) == (40, 107)
+    # One system, or none named: one account, as before
+    alone = build(model(tmp_path, "carrier Land [ha]\nprocessor Spain { fund land : Land\n    land = 100 }\n"))
+    assert [r["system"] for r in solve(store.build_dir(alone["build_id"]), "base")["where"]] == [""]

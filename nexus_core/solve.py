@@ -790,6 +790,11 @@ class Problem:
         sum of parts sits where its parts do, part by part. So a society that buys what it
         eats shows the land and the water of its food as external: needed all the same.
 
+        Inside and outside are said from a system. A model may hold several systems, and each
+        sees the others as outside: what sits in the processors of another system is external
+        to this one, as what sits in its own external processors is. So the table is told once
+        for each system when there are several ("system"), and once for all when there is one.
+
         Returns (internal and external of every explicit variable, the same added up by
         carrier, role, direction and unit over the processors that are not sums of others).
         What sits at sources and sinks is added up apart ("at"): it is what is taken from
@@ -853,6 +858,14 @@ class Problem:
             return found
         internal, external = np.full(self.n_explicit, np.nan), np.full(self.n_explicit, np.nan)
         added = defaultdict(lambda: [0.0, 0.0])
+        systems = sorted({p.get("system") or "" for p in processors.values() if not p.get("archetype")}
+                         | {p.get("system") or "" for p in self.populations})
+        systems = systems if len(systems) > 1 else [None]         # one system, or none named: one account
+
+        def add(key, of, side, amount):
+            for system in systems:
+                beyond = outside(side) or (system is not None and (of or "") != system)
+                added[(system or "", *key)][1 if beyond else 0] += amount
         for var, interface in by_var.items():
             if not self.known[var]:
                 continue
@@ -860,8 +873,9 @@ class Problem:
             if taken(var) not in SUMS:            # not a sum of others: counted once
                 key = (interface["carrier"], interface["role"], interface["direction"], interface["unit"],
                        end(interface))
-                # By where the processor is, seen from the system of the model
-                added[key][1 if outside(processors[interface["processor_id"]]["side"]) else 0] += float(self.x[var])
+                # By where the processor is, seen from each system of the model
+                owner = processors[interface["processor_id"]]
+                add(key, owner.get("system"), owner["side"], float(self.x[var]))
         summed = {(r["tgt_pop"], r["tgt_idx"]) for r in definitions.values() if r["rule"] in SUMS}
         by_processor = defaultdict(list)
         for i in interfaces:
@@ -874,10 +888,10 @@ class Problem:
                 if known:
                     key = (interface["carrier"], interface["role"], interface["direction"], interface["unit"],
                            end(interface))
-                    added[key][1 if outside(p.get("side", "local")) else 0] += total
-        table = [{"carrier": c, "role": r, "direction": dr, "unit": u, "at": at, "internal": float(a),
+                    add(key, p.get("system"), p.get("side", "local"), total)
+        table = [{"system": s, "carrier": c, "role": r, "direction": dr, "unit": u, "at": at, "internal": float(a),
                   "external": float(b), "share": float(b / (a + b)) if a + b else None}
-                 for (c, r, dr, u, at), (a, b) in sorted(added.items())]
+                 for (s, c, r, dr, u, at), (a, b) in sorted(added.items())]
         return internal, external, table
 
     def alarms(self, limits, leaf):
