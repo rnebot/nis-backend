@@ -57,9 +57,16 @@ categories they fall in, and the limits it goes beyond; results/<scenario>@<vari
 gives the value of every variable written one by one, per case and period. Nothing of the
 other result files changes.
 
-Loops (a variable that depends on itself through others) need a simultaneous solution and
-are left undetermined here; that is the job of a linear-algebra back end reading the same
-tables.
+Loops. A variable may depend on itself through others: treated water goes to the fields and
+part of it comes back to the works. Propagation cannot enter such a loop, because nothing in
+it is ready first. When nothing else moves, the variables that depend on one another are
+found (as sets each of which is reached from itself), and each set whose other needs are all
+known is solved at once, as linear equations: one equation per variable, the best ranked
+definition it has. A set whose equations do not give one solution (they say the same thing
+twice, or contradict) is left undetermined and counted. This comes before sums are made of the
+parts known, so that a whole and its part that depend on each other are settled together and
+not by taking the part as missing. Loops among the members of a population, and loops through
+a definition that is not linear, are not solved and stay undetermined.
 """
 import argparse
 import json
@@ -297,6 +304,8 @@ class Problem:
         self.member = defaultdict(lambda: defaultdict(list))        # population, interface: rows
         self.conflicts, self.dismissed = [], []
         self.late = self.released = self.n_partial = self.rounds = 0
+        self.loops, self.loop_vars, self.loops_open = 0, 0, 0      # sets solved at once, their variables, sets left
+        self.tried = set()                                          # sets that gave no single solution
 
     # -- reading the store -------------------------------------------------------
 
@@ -663,6 +672,17 @@ class Problem:
         for row, _ in sums:
             waiting[row.target[1]] = True
         waiting &= ~known
+        # And one that reads a sum that will follow from those waits too, however far up: a whole is
+        # not made of the parts known while one of its parts is still to come from its own parts
+        later = ~self.e_done & self.e_partial & ~known[self.e_tgt]
+        while True:
+            reached = later & ((self.reads @ waiting.astype(np.float32)) > 0)
+            more = np.zeros(ne, dtype=bool)
+            more[self.e_tgt[reached]] = True
+            more &= ~waiting & ~known
+            if not more.any():
+                break
+            waiting |= more
         first = some & ((self.reads @ waiting.astype(np.float32)) == 0)
         first_sums = [(row, value) for row, value in sums
                       if not any(ref[0] == EXPLICIT and waiting[ref[1]] for ref, _ in row.terms)]
@@ -681,12 +701,83 @@ class Problem:
             row.done = True
         return True
 
+    def solve_loops(self):
+        """Variables that depend on one another, solved at once. Returns whether any set was solved."""
+        ne = self.n_explicit
+        known = np.asarray(self.known[:ne])
+        # One equation for each unknown variable: the best ranked definition still to be used. A quiet
+        # one (what arrives, told back to who gave it) repeats another backwards and is not an equation
+        pending = np.flatnonzero(~self.e_done & ~self.e_quiet & ~known[self.e_tgt])
+        if not len(pending):
+            return False
+        order = pending[np.lexsort((pending, self.e_rank[pending]))]
+        targets, first = np.unique(self.e_tgt[order], return_index=True)
+        rows = order[first]
+        row_of = dict(zip(targets.tolist(), rows.tolist()))
+        # Which unknown variables each of them reads
+        a = self.a[rows].tocsr()
+        at = {int(t): i for i, t in enumerate(targets)}
+        heads, tails, outside = [], [], np.zeros(len(targets), dtype=bool)
+        for i in range(len(targets)):
+            for col in a.indices[a.indptr[i]:a.indptr[i + 1]]:
+                if known[col]:
+                    continue
+                if int(col) in at:
+                    heads.append(i)
+                    tails.append(at[int(col)])
+                else:
+                    outside[i] = True        # it needs a variable nothing here gives
+        if not heads:
+            return False
+        graph = sp.csr_matrix((np.ones(len(heads), dtype=np.int8), (heads, tails)), shape=(len(targets),) * 2)
+        n_sets, label = sp.csgraph.connected_components(graph, directed=True, connection="strong")
+        size = np.bincount(label, minlength=n_sets)
+        looped = set((np.asarray(heads)[np.asarray(heads) == np.asarray(tails)]).tolist())   # one that reads itself
+        solved = False
+        for one in range(n_sets):
+            members = np.flatnonzero(label == one)
+            if size[one] < 2 and not (set(members.tolist()) & looped):
+                continue
+            inside = set(members.tolist())
+            # Closed: all it needs is known, or within it
+            reads_out = outside[members].any() or any(
+                tails[k] not in inside for k in range(len(heads)) if heads[k] in inside)
+            key = tuple(int(targets[m]) for m in members)
+            if reads_out or key in self.tried:
+                continue
+            block = a[members].toarray()
+            cols = np.array([int(targets[m]) for m in members])
+            left = np.eye(len(members)) - block[:, cols]
+            rest = block.copy()
+            rest[:, cols] = 0.0
+            x = np.where(known, np.asarray(self.x[:ne]), 0.0)
+            right = rest @ x + self.e_b[rows[members]]
+            with np.errstate(all="ignore"):
+                try:
+                    if np.linalg.matrix_rank(left) < len(members):
+                        raise np.linalg.LinAlgError
+                    values = np.linalg.solve(left, right)
+                except np.linalg.LinAlgError:
+                    values = None
+            if values is None or not np.isfinite(values).all():
+                self.tried.add(key)
+                self.loops_open += 1
+                continue
+            self.apply(cols.astype(np.int64), values, self.e_def[rows[members]])
+            self.e_done[rows[members]] = True
+            self.loops += 1
+            self.loop_vars += len(members)
+            solved = True
+        return solved
+
     def run(self):
         while True:
             if self.sweep():
                 pass
             elif self.sweep(release=True):
                 self.released += 1
+            elif self.solve_loops():
+                pass
             elif not (self.policy.missing == "zero" and self.partial_sums()):
                 break
             self.rounds += 1
@@ -1093,6 +1184,7 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
     local_rows, matrices = [], []
     counts = np.zeros(4, dtype=np.int64)
     rounds = n_rows = n_general = n_dismissed = late = released = partial = 0
+    loops = loop_vars = loops_open = 0
     results = directory / "results"
     results.mkdir(exist_ok=True)
     # The keys are those of any solver of this store: period, scope, resolution, variable
@@ -1174,6 +1266,7 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
                 rounds, n_rows = max(rounds, problem.rounds), max(n_rows, problem.n_rows)
                 late, released = late + problem.late, released + problem.released
                 partial += problem.n_partial
+                loops, loop_vars, loops_open = loops + problem.loops, loop_vars + problem.loop_vars, loops_open + problem.loops_open
                 n_general = max(n_general, problem.n_general)
                 n_vars, mapped = problem.n_vars, space.mapped
                 del problem, x, known, status
@@ -1234,6 +1327,8 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
         # Variables let go with a worse value because a better one could not be computed; better
         # ones that came all the same, after; and sums made of the parts known
         "released": int(released), "late": int(late), "partial": int(partial),
+        # Sets of variables that depend on one another, solved at once; and those that gave no single solution
+        "loops": {"solved": int(loops), "variables": int(loop_vars), "open": int(loops_open)},
         "chunk": int(chunk), "mapped": bool(mapped),
         "seconds": round(time.time() - started, 3),
     }

@@ -89,6 +89,69 @@ and the result is written a chunk at a time. Definitions between explicit interf
 rows of one sparse matrix. Two million members with three interfaces each solve in about a
 second.
 
+## Loops
+
+A variable may depend on itself through others: treated water goes to the fields and part of
+it comes back to the works.
+
+    processor Works  { flow in used : Water  flow out clean : Water  clean = 0.6 * used }
+    processor Fields { flow in clean : Water flow out back : Water   back = 0.25 * clean }
+    exchange Homes.used -> Works.used
+    exchange Works.clean -> Fields.clean
+    exchange Fields.back -> Works.used
+
+Propagation cannot enter the loop. When nothing else moves, the variables that depend on one
+another are found and each such set, once all it needs from outside is known, is solved at
+once as linear equations (with 80 from the homes, the works take 80 / 0.85 = 94.1). The
+summary of a scenario says how many sets were solved and how many variables they had
+(`loops`). A set whose equations give no single solution is left undetermined and counted as
+open. Loops among members of a population, or through a definition that is not linear, are not
+solved.
+
+## The states that are possible, and the statements that clash
+
+The reference solver says what follows from what is stated. `nexus_core/possible.py` asks the
+other question of the same model, as compiled: of all the values its variables could take,
+which satisfy every relation and every limit at once? A solver of linear programs (HiGHS,
+through SciPy) is used to search, not to pick a best: whether a state exists, and for a
+variable how low and how high it can go while the rest holds, with the limit that stops it at
+each end.
+
+    limit Town.water <= 180 [m3]            Town.Fields.water   30 .. 80
+    limit Town.Fields.water >= 30 [m3]        held low by its own limit, high by the town's
+    Town.Homes.water = 100                  Town.Works.water     0 .. 50
+
+When no state exists, the smallest sets of statements that cannot hold together are looked for:
+leave any one of a set out and the rest of it can hold. Each statement comes with its line.
+
+What is assumed can be changed when asking: that amounts are not negative, and how far an
+observed value may be from what is written (0 by default). For ranges, statements the reference
+solver dismissed are left out; for clashes, all are kept. Relations that are not linear are left
+out and counted. Both are questions (`states`, `clashes` among the engines), asked under
+Analysis, Questions.
+
+## A limit shared among those who claim it
+
+When what adds into a limited amount (the parts of a whole, the kinds of a carrier, what
+exchanges bring) needs more than the limit allows, `nexus_core/sharing.py` shows what each would
+get by four rules side by side: proportional, equal awards, equal losses, and the rule of the
+Talmud. None is chosen: each is fair in its own sense. The claims are the amounts of a solved
+scenario. It is the question "How can a limit be shared among those who claim it?" (`share`).
+
+## The account of a loop, and what is taken up
+
+A loop is a set of processors each reached again from itself by exchanges (an exchange between
+a whole and its parts does not count). Its account is bookkeeping on a solved scenario, carrier
+by carrier: what enters, what goes between its processors, what comes back and as which share
+of all they take (the cycling index of Finn), the share of what they take that is met inside,
+what is used up or kept, what leaves, what goes nowhere, and the funds held. A carrier that
+only enters (the energy that runs the loop) says what closing it takes. Nothing in it says the
+loop is good.
+
+Every saved run carries it as the dataset "loop account", and "outflows taken up": for every
+flow a processor gives, how much others take and how much goes nowhere in the model. Both are
+also questions of a part of the model (`account`, `taken` among the engines).
+
 ## Exchanges: share, origin, amount, rest
 
     exchange Farm.milk -> Shop.milk share 0.1         // a share of what the farm gives
@@ -383,10 +446,10 @@ member is an observed relation, traced to the `feed` line. Above 500 000 variabl
 are counted and left out, and the view says so.
 
 `--check` sets the reference solution against the view. Over the 44 models of the workspace
-that solve: 23 540 relations hold, 1 310 are ones the solver dismissed as conflicts, and 2 are
-sums the solver made of the parts known at the time, of which a part became known afterwards
-(a whole and its part depending on each other, in `15_graph_solver_euro_example`). None is
-unexplained.
+that solve: 23 542 relations hold and 1 310 are ones the solver dismissed as conflicts. None is
+unexplained. (The check first found a whole made of the parts known before one of its parts,
+itself to come from its own parts, had been worked out; the solver now makes such sums from the
+bottom up.)
 
 ## Tables side by side, shapes, and a change of scale said once
 

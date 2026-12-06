@@ -2011,12 +2011,12 @@ selection Cycle of Town.*
     result = build(path)
     assert result["build_id"], result["issues"]
     directory = store.build_dir(result["build_id"])
-    assert [e["id"] for e in engines.listing()] == ["box", "loops", "brightway"]
+    assert [e["id"] for e in engines.listing()] == ["box", "loops", "account", "taken", "states", "clashes", "share", "brightway"]
     assert all(len(e["statement"]) == 6 for e in engines.listing())
     # Engines are reached through questions; a question no engine answers yet is still listed
     asked = {q["id"]: q for q in engines.questions()}
     assert asked["loops"]["engines"] == ["loops"] and asked["loops"]["scope"] == "part"
-    assert asked["possible"]["engines"] == [] and asked["possible"]["scope"] == "whole"
+    assert asked["possible"]["engines"] == ["states"] and asked["possible"]["scope"] == "whole" and asked["preferred"]["engines"] == []
     assert {e["answers"] for e in engines.listing()} <= set(asked)
     # The engine is asked first what it accepts: a loop passes only through what both takes and gives
     can = engines.admitted(directory, "loops")
@@ -2163,3 +2163,231 @@ def test_the_problem_is_of_the_model_as_compiled(tmp_path):
     # As specified only, when asked so: the members are counted and said to be left out
     short = problem.view(directory, expand=False)
     assert short["counts"]["variables"] == 13 and short["counts"]["left_out"] > 0 and not short["expanded"]
+
+
+def values(directory, scenario="base"):
+    """What a scenario came to, by the name of each variable written one by one."""
+    from nexus_core import problem
+    names = {v["id"]: v["name"] for v in problem.view(directory, scenario)["variables"]}
+    return {names[r["var"]]: r["value"] for r in store.rows(store.read_table(directory / "results", scenario))
+            if r["scope"] == "total" and r["resolution"] != "dismissed" and r["var"] in names and r["value"] == r["value"]}
+
+
+def test_a_loop_is_solved_at_once(tmp_path):
+    """Treated water goes to the fields and part of it comes back: nothing in the loop is ready first."""
+    text = """
+carrier Water [m3]
+processor Town {
+    processor Homes { flow out used : Water
+        used = 80 }
+    processor Works { flow in used : Water
+        flow out clean : Water
+        clean = 0.6 * used }
+    processor Fields { flow in clean : Water
+        flow out back : Water
+        back = RETURN * clean }
+}
+exchange Town.Homes.used -> Town.Works.used
+exchange Town.Works.clean -> Town.Fields.clean
+exchange Town.Fields.back -> Town.Works.used
+"""
+    result = build(model(tmp_path, text.replace("RETURN", "0.25")))
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    summary = solve(directory, "base")
+    assert summary["loops"] == {"solved": 1, "variables": 4, "open": 0} and summary["status"]["undetermined"] == 0
+    got = values(directory)
+    # used = 80 + 0.25 * 0.6 * used
+    assert got["Town.Works.used"] == pytest.approx(80 / 0.85) and got["Town.Fields.back"] == pytest.approx(0.15 * 80 / 0.85)
+    from nexus_core import problem
+    report = problem.check(directory)
+    assert not report["broken"] and report["open"] == 0
+
+    # A loop that feeds itself whole and takes nothing from outside has no single solution: it is left, and said
+    alone = text.replace("RETURN", "1").replace("clean = 0.6 * used", "clean = used").replace(
+        "exchange Town.Homes.used -> Town.Works.used\n", "")
+    result = build(model(tmp_path, alone))
+    assert result["build_id"], result["issues"]
+    summary = solve(store.build_dir(result["build_id"]), "base")
+    assert summary["loops"]["solved"] == 0 and summary["loops"]["open"] == 1 and summary["status"]["undetermined"] == 4
+
+
+def test_a_whole_waits_for_a_part_that_is_still_to_come_from_its_own_parts(tmp_path):
+    """With a part missing far below, sums are made of the parts known from the bottom up, never a whole
+    before a part of it that will follow."""
+    path = model(tmp_path, """
+carrier Land [ha]
+processor Society {
+    fund land : Land
+    processor Fuel {
+        fund land : Land
+        processor Crops {
+            fund land : Land
+            processor Rape { fund land : Land }
+            processor Palm { fund land : Land
+                land = 7 }
+        }
+    }
+    processor Food { fund land : Land
+        land = 100 }
+}
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    solve(directory, "base")
+    got = values(directory)
+    assert got["Society.Fuel.Crops.land"] == 7 and got["Society.Fuel.land"] == 7 and got["Society.land"] == 107
+
+
+def test_the_account_of_a_loop_and_what_is_taken_up(tmp_path):
+    from nexus_core import engines, loops
+    path = model(tmp_path, """
+carrier Water [m3]
+carrier Energy [MJ]
+carrier Land [ha]
+processor Town {
+    processor Homes { flow out used : Water
+        used = 80 }
+    processor Works { flow in used : Water
+        flow in power : Energy
+        flow out clean : Water
+        flow out brine : Water
+        clean = 0.6 * used
+        brine = 0.1 * used
+        power = 2 [MJ] per used }
+    processor Fields { flow in clean : Water
+        flow out back : Water
+        fund land : Land
+        land = 12
+        back = 0.25 * clean }
+}
+exchange Town.Homes.used -> Town.Works.used
+exchange Town.Works.clean -> Town.Fields.clean
+exchange Town.Fields.back -> Town.Works.used
+selection Reuse of Town.Works, Town.Fields
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    with pytest.raises(ValueError, match="not solved"):
+        loops.account(directory)
+    solve(directory, "base")
+    found = loops.account(directory)
+    assert found["loops"] == [{"name": "Reuse", "processors": ["Town.Fields", "Town.Works"], "carriers": ["Energy", "Land", "Water"]}]
+    line = {(r["carrier"], r["line"]): r["value"] for r in found["rows"]}
+    takes = 80 / 0.85                       # what the works take: 80 and what comes back
+    assert line[("Water", "enters")] == 80 and line[("Water", "goes between")] == pytest.approx(0.75 * takes)
+    # Of what the two take, what had been in the loop before; as a share, the cycling index
+    assert line[("Water", "cycling")] == pytest.approx(0.15)
+    assert line[("Water", "comes back")] == pytest.approx(0.15 * 1.6 * takes)
+    assert line[("Water", "met inside")] == pytest.approx(0.75 * takes / (1.6 * takes))
+    # The brine is given to nobody; the rest that enters is used up or kept
+    assert line[("Water", "goes nowhere")] == pytest.approx(0.1 * takes)
+    assert line[("Water", "used up or kept")] == pytest.approx(80 - 0.1 * takes)
+    # What closing the loop takes: energy enters and nothing of it comes back; land is held
+    assert line[("Energy", "enters")] == pytest.approx(2 * takes) and ("Energy", "comes back") not in line
+    assert line[("Land", "holds")] == 12
+    gone = {(o["processor"], o["interface"]): o for o in found["outflows"]}
+    assert gone[("Town.Works", "brine")]["share taken"] == 0 and gone[("Town.Works", "brine")]["goes nowhere"] == pytest.approx(0.1 * takes)
+    assert gone[("Town.Homes", "used")]["share taken"] == 1 and gone[("Town.Homes", "used")]["taken by"] == "Town.Works"
+    # Asked as questions: the engine says first what it accepts
+    can = engines.admitted(directory, "account")
+    assert can["admitted"] == ["Town.Fields", "Town.Works"] and can["refused"]["Town.Homes"] == "It is in no loop"
+    answer = engines.ask(directory, "account", {"selection": "Reuse"})
+    assert answer["provenance"]["question"].startswith("How far does this loop close") and "15%" in answer["summary"]
+    answer = engines.ask(directory, "taken", {"paths": ["Town.*"]})
+    assert answer["summary"] == "4 outflows; 1 go nowhere in the model, wholly or in part"
+
+
+def test_the_states_that_are_possible_and_the_statements_that_clash(tmp_path):
+    from nexus_core import engines, possible
+    text = """
+carrier Water [m3]
+processor Town {
+    flow in water : Water
+    processor Homes { flow in water : Water
+        water = 100 }
+    processor Works { flow in water : Water }
+    processor Fields { flow in water : Water }
+}
+limit Town.water <= 180 [m3] "What the aquifer gives"
+limit Town.Fields.water >= 30 [m3] "What the crops need at least"
+"""
+    result = build(model(tmp_path, text))
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    solve(directory, "base")
+    found = possible.states(directory)
+    assert found["exists"]
+    ranges = {r["variable"]: r for r in found["ranges"]}
+    # Not a best value: how far each can go while the rest holds, and what stops it there
+    assert (ranges["Town.Fields.water"]["low"], ranges["Town.Fields.water"]["high"]) == (30, 80)
+    assert "Town.Fields.water >= 30" in ranges["Town.Fields.water"]["held low by"]
+    assert "Town.water <= 180" in ranges["Town.Fields.water"]["held high by"]
+    assert (ranges["Town.Works.water"]["low"], ranges["Town.Works.water"]["high"]) == (0, 50)
+    assert ranges["Town.Works.water"]["held low by"] == "amounts are not negative"
+    assert ranges["Town.Homes.water"]["one value"] and (ranges["Town.water"]["low"], ranges["Town.water"]["high"]) == (130, 180)
+    # Observed values let move: the homes too
+    loose = {r["variable"]: r for r in possible.states(directory, tolerance=0.1)["ranges"]}
+    assert (loose["Town.Homes.water"]["low"], loose["Town.Homes.water"]["high"]) == pytest.approx((90, 110))
+    # Read through a part of the model
+    answer = engines.ask(directory, "states", {"processors": ["Town.Fields"]})
+    assert [r[:5] for r in answer["tables"][0]["rows"]] == [["Town.Fields", "water", "Water", 30.0, 80.0]]
+    assert answer["shape"] == "ranges" and answer["summary"].startswith("A state exists")
+    assert engines.ask(directory, "clashes", {})["summary"] == "All 4 statements can hold together"
+
+    # The crops need more than there is: no state, and the smallest set of statements that says why
+    result = build(model(tmp_path, text.replace(">= 30", ">= 90")))
+    directory = store.build_dir(result["build_id"])
+    solve(directory, "base")
+    assert not possible.states(directory)["exists"]
+    found = possible.clashes(directory)
+    assert len(found["clashes"]) == 1 and found["clashes"][0]["smallest"]
+    said = sorted(s["statement"] for s in found["clashes"][0]["statements"])
+    assert len(said) == 4 and any("Town.Fields.water >= 90" in s for s in said) and any("Town.water <= 180" in s for s in said)
+    assert next(s for s in found["clashes"][0]["statements"] if "Homes" in s["statement"])["says"] == 100
+    answer = engines.ask(directory, "clashes", {})
+    assert answer["summary"].startswith("1 sets of statements cannot hold together") and len(answer["tables"][0]["rows"]) == 4
+    assert "No state satisfies them all" in engines.ask(directory, "states", {})["summary"]
+
+
+def test_a_limit_shared_among_those_who_claim_it(tmp_path):
+    """The classic of the Talmud: 100, 200 and 300 are claimed of 200."""
+    from nexus_core import engines, sharing
+    import numpy as np
+    claims = np.array([100.0, 200.0, 300.0])
+    assert sharing.proportional(200, claims).round(2).tolist() == [33.33, 66.67, 100.0]
+    assert sharing.equal_awards(200, claims).round(2).tolist() == [66.67, 66.67, 66.67]
+    assert sharing.equal_losses(200, claims).round(2).tolist() == [0.0, 50.0, 150.0]
+    assert sharing.talmud(200, claims).tolist() == [50.0, 75.0, 75.0]
+    assert sharing.talmud(100, claims).round(2).tolist() == [33.33, 33.33, 33.33]
+    assert sharing.talmud(300, claims).tolist() == [50.0, 100.0, 150.0]
+    path = model(tmp_path, """
+carrier Water [m3]
+processor Town {
+    flow in water : Water
+    processor Homes { flow in water : Water
+        water = 100 }
+    processor Works { flow in water : Water
+        water = 200 }
+    processor Fields { flow in water : Water
+        water = 300 }
+}
+limit Town.water <= 200 [m3] "What the aquifer gives"
+limit Town.Homes.water <= 150 [m3] "The pipe to the homes"
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    solve(directory, "base")
+    found = {l["variable"]: l for l in sharing.shares(directory)["limits"]}
+    town = found["Town.water"]
+    assert town["there is"] == 200 and town["claimed"] == 600 and town["short"] == 400
+    got = {c["claimant"]: c for c in town["claimants"]}
+    assert [got[n]["Talmud"] for n in ("Town.Homes.water", "Town.Works.water", "Town.Fields.water")] == [50, 75, 75]
+    assert got["Town.Fields.water"]["equal losses"] == 150 and got["Town.Homes.water"]["equal awards"] == pytest.approx(200 / 3)
+    assert "nobody to share among" in found["Town.Homes.water"]["why"]
+    answer = engines.ask(directory, "share", {})
+    assert answer["shape"] == "split" and "1 with less than is claimed" in answer["summary"]
+    assert len(answer["tables"][1]["rows"]) == 3 and answer["tables"][1]["columns"][3:7] == list(sharing.RULES)

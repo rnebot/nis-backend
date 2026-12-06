@@ -48,6 +48,8 @@ HINTS = {
     "indicators": {"path": "indicator", "value": "value", "single": ["scenario", "period"]},
     "local indicators": {"path": "processor", "value": "value", "single": ["scenario", "period", "indicator"]},
     "comparison": {"path": "processor", "value": "new", "single": ["scenario", "period", "scope"]},
+    "loop account": {"path": "line", "value": "value", "single": ["scenario", "period", "loop", "carrier"]},
+    "outflows taken up": {"path": "processor", "value": "goes nowhere", "single": ["scenario", "period", "carrier"]},
 }
 OLD_HINTS = {
     "values": {"path": "Processor", "value": "Value", "single": ["Scenario", "Period", "Scope", "Conflict"],
@@ -293,6 +295,19 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     except (ValueError, KeyError, OSError):
         compiled = []
     write(folder, "compiled model", compiled)
+    # The loops of the model, each with its account, and how far what processors give is taken up
+    accounts, outflows = [], []
+    try:
+        from . import loops
+        for scenario in names:
+            for period in store.read_meta(directory).get("periods") or [""]:
+                found = loops.account(directory, scenario, period)
+                accounts += [{"scenario": scenario, "period": period, **r} for r in found["rows"]]
+                outflows += [{"scenario": scenario, "period": period, **r} for r in found["outflows"]]
+    except (ValueError, KeyError, OSError):
+        accounts, outflows = [], []
+    write(folder, "loop account", accounts)
+    write(folder, "outflows taken up", outflows)
     write(folder, "indicators", indicators)
     write(folder, "claims", claimed)
     write(folder, "limits gone beyond", beyond)
