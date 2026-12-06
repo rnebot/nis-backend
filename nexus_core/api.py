@@ -16,9 +16,10 @@ from pathlib import Path
 
 import duckdb
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import __version__, cases, catalogue, edit, engines, gather, items, providers, saved, selections, sheets, store, tables
+from . import __version__, cases, catalogue, edit, engines, gather, items, problem, providers, saved, selections, sheets, store, tables
 from .build import build
 
 MAX_TEXT = 2_000_000
@@ -454,6 +455,36 @@ def engine_call(work):
         raise HTTPException(404, "No such case study")
     except (engines.EngineError, selections.SelectionError) as e:
         raise HTTPException(422, str(e))
+
+
+@app.get("/api/builds/{build_id}/problem")
+def problem_view(build_id: str, scenario: str = "base", period: str | None = None, format: str = "json"):
+    """The whole model as variables, relations and bounds, each traced to its line: what other
+    tools are given. `format=lp` gives the linear part as an LP file."""
+    try:
+        found = problem.view(directory_of(build_id), scenario, period)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if format == "lp":
+        name = problem.safe_name(f"{found['model']}-{scenario}" + (f"-{found['period']}" if found["period"] else ""))
+        return Response(problem.as_lp(found), media_type="text/plain",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.lp"'})
+    return found
+
+
+@app.get("/api/builds/{build_id}/problem/check")
+def problem_check(build_id: str, scenario: str = "base"):
+    """The solution of the reference solver set against the problem view."""
+    try:
+        return problem.check(directory_of(build_id), scenario)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/questions")
+def list_questions():
+    """What a model can be asked, and the engines that answer each question."""
+    return engines.questions()
 
 
 @app.get("/api/engines")

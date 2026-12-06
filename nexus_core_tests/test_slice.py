@@ -1116,7 +1116,8 @@ def test_the_other_providers_of_the_old_version(tmp_path, monkeypatch):
     monkeypatch.setattr(providers, "get_text", text)
     monkeypatch.setattr(providers, "get_json", json_of)
     monkeypatch.setattr(providers, "get_file", file)
-    assert [p["name"] for p in catalogue.listed(None)] == ["eurostat", "comext", "faostat", "oecd", "fadn", "ine", "istac", "europa"]
+    assert [p["name"] for p in catalogue.listed(None)] == ["eurostat", "comext", "faostat", "oecd", "fadn", "ine", "istac", "europa",
+                                                         "comtrade", "ilostat", "imf", "undata"]
 
     # COMEXT is Eurostat at another address
     assert catalogue.datasets("comext")["total"] == 2
@@ -2012,6 +2013,11 @@ selection Cycle of Town.*
     directory = store.build_dir(result["build_id"])
     assert [e["id"] for e in engines.listing()] == ["box", "loops", "brightway"]
     assert all(len(e["statement"]) == 6 for e in engines.listing())
+    # Engines are reached through questions; a question no engine answers yet is still listed
+    asked = {q["id"]: q for q in engines.questions()}
+    assert asked["loops"]["engines"] == ["loops"] and asked["loops"]["scope"] == "part"
+    assert asked["possible"]["engines"] == [] and asked["possible"]["scope"] == "whole"
+    assert {e["answers"] for e in engines.listing()} <= set(asked)
     # The engine is asked first what it accepts: a loop passes only through what both takes and gives
     can = engines.admitted(directory, "loops")
     assert can["admitted"] == ["Town.Fields", "Town.Works"]
@@ -2020,6 +2026,7 @@ selection Cycle of Town.*
     assert answer["tables"][0]["rows"][0][:2] == ["Loop1", "Town.Fields, Town.Works"]
     assert answer["text"].startswith('selection Loop1 "A loop of 2 processors') and answer["text"].rstrip().endswith("of Town.Fields, Town.Works")
     told = answer["provenance"]
+    assert told["question"] == "What loops are there?" and answer["shape"] == "structure"
     assert told["engine"] == "loops" and told["selection"] == {"selection": "Cycle"} and told["build"] == directory.name
     assert told["left_out"] == ["Town", "Town.Homes", "Town.Sea"] or told["left_out"] == ["Town.Homes", "Town.Sea"]
     # Too little for the engine is said, not answered
@@ -2042,3 +2049,117 @@ selection Cycle of Town.*
     # As one processor: the surrogate is a processor that can be written into a model
     box = engines.ask(directory, "box", {"paths": ["Town.Works", "Town.Fields"]}, {"name": "Reuse"})
     assert box["text"].startswith("processor Reuse {") and "flow in Water_in : Water" in box["text"]
+
+
+def test_the_whole_model_as_a_problem_other_tools_read(tmp_path):
+    from nexus_core import problem
+    path = model(tmp_path, """
+carrier Water [m3]
+parameter cap = 120
+processor Town {
+    flow in water : Water
+    processor Homes { flow in water : Water
+        water = 100 }
+    processor Works { flow in water : Water
+        water = 30 }
+}
+limit Town.water <= cap [m3] "What the aquifer gives"
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    found = problem.view(directory)
+    names = {v["id"]: v["name"] for v in found["variables"]}
+    assert sorted(names.values()) == ["Town.Homes.water", "Town.Works.water", "Town.water"]
+    whole = next(r for r in found["relations"] if r["rule"] == "part_sum")
+    assert names[whole["target"]] == "Town.water" and whole["linear"] and whole["line"] > 0
+    assert sorted(names[v] for v, c in whole["terms"] if c == 1.0) == ["Town.Homes.water", "Town.Works.water"]
+    assert [(names[b["variable"]], b["op"], b["value"]) for b in found["bounds"]] == [("Town.water", "<=", 120.0)]
+    assert found["counts"]["observed"] == 2 and found["parameters"] == {"cap": 120.0}
+    # As a file other solvers read: equalities, the limit as a bound, each under its line of the model
+    lp = problem.as_lp(found)
+    assert "Subject To" in lp and " <= 120" in lp and "limit Town.water" in lp
+    assert sum(line.startswith(" d") for line in lp.splitlines()) == 3
+    # The reference solution is a point of it, and the limit it goes beyond is counted
+    solve(directory, "base")
+    report = problem.check(directory)
+    assert report["holds"] == 3 and report["broken"] == [] and report["partial"] == [] and report["beyond"] == 1
+
+
+def test_providers_that_speak_sdmx_and_comtrade(tmp_path, monkeypatch):
+    """ILOSTAT and IMF are read by one reader of SDMX; Comtrade is asked period by period."""
+    from nexus_core import catalogue, providers
+    monkeypatch.setenv("NIS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(providers, "COMTRADE_PAUSE", 0)
+    asked = []
+
+    def text(url, accept=None, tries=1):
+        asked.append((url, accept, tries))
+        return (OECD_DATA.replace("2021,,M", "2021,:,M") if "/data/" in url
+                else OECD_STRUCTURE if "latest" in url else OECD_FLOWS)
+
+    def json_of(url):
+        asked.append((url, None, 1))
+        if "reference" in url:
+            return {"results": [{"id": "TOTAL", "text": "TOTAL - All", "parent": "#", "reporterCode": 724, "PartnerCode": 0},
+                                {"id": "0401", "text": "0401 - Milk", "parent": "TOTAL"}]}
+        year = url.rsplit("period=", 1)[1]
+        return {"data": [{"reporterCode": 724, "partnerCode": 0, "cmdCode": "0401", "flowCode": "X", "period": year,
+                          "primaryValue": 10.0 * int(year), "netWgt": 5.0, "isNetWgtEstimated": year == "2022"}]}
+    monkeypatch.setattr(providers, "get_text", text)
+    monkeypatch.setattr(providers, "get_json", json_of)
+
+    # ILOSTAT: one keeper, so a dataset is its name alone; it is asked again when it refuses
+    assert [r["code"] for r in catalogue.datasets("ilostat")["rows"]] == ["DSD_LAND@DF_LAND", "OTHER"]
+    assert asked[-1][0] == "https://sdmx.ilo.org/rest/dataflow/ILO" and asked[-1][2] == 6
+    table, url = providers.fetch("ilostat:DSD_LAND@DF_LAND", [("measure", "A_LAND"), ("startPeriod", "2019")])
+    assert url.startswith("https://sdmx.ilo.org/rest/data/ILO,DSD_LAND@DF_LAND,/.A_LAND?") and "AllDimensions" in url
+    # A value that is not a number is no value; of the columns sent along, only those said are kept
+    assert table["value"].to_pylist() == [12023.57, 11869.7, None] and "UNIT_MULT" in table.column_names
+
+    # IMF: several keepers, so "keeper,name"; asked in its own way
+    assert catalogue.datasets("imf")["rows"][0]["code"] == "OECD.TAD,DSD_LAND@DF_LAND"
+    table, url = providers.fetch("imf:OECD.TAD,DSD_LAND@DF_LAND", [("REF_AREA", "ESP"), ("time", "2020")])
+    assert url == "https://api.imf.org/external/sdmx/2.1/data/OECD.TAD,DSD_LAND@DF_LAND/ESP.?endPeriod=2020&startPeriod=2020"
+    assert asked[-1][1] == providers.SDMX_CSV_1 and table["time"].to_pylist() == ["2020"]
+    assert table.column_names == ["REF_AREA", "MEASURE", "time", "value", "flag"]
+    with pytest.raises(providers.FetchError, match="who keeps it"):
+        providers.fetch("imf:IMTS", [])
+
+    # Comtrade: one question per period, values and weights as a measure
+    found = catalogue.structure("comtrade", "C/A/HS")
+    assert [d["name"] for d in found["dimensions"]] == ["reporterCode", "partnerCode", "cmdCode", "flowCode", "measure", "time"]
+    assert found["dimensions"][2]["codes"][1] == {"code": "0401", "title": "Milk", "parent": "TOTAL"}
+    before = len(asked)
+    table, url = providers.fetch("comtrade:C/A/HS", [("reporterCode", "724"), ("cmdCode", "0401"), ("startPeriod", "2021"),
+                                                     ("endPeriod", "2022")])
+    assert [a[0].rsplit("period=", 1)[1] for a in asked[before:]] == ["2021", "2022"] and "partnerCode=0" in url
+    assert [(r["measure"], r["time"], r["value"], r["flag"]) for r in table.to_pylist()] == [
+        ("USD", "2021", 20210.0, None), ("KG", "2021", 5.0, None), ("USD", "2022", 20220.0, None), ("KG", "2022", 5.0, "estimated")]
+    with pytest.raises(providers.FetchError, match="needs the periods"):
+        providers.fetch("comtrade:C/A/HS", [("reporterCode", "724"), ("cmdCode", "0401")])
+
+
+def test_the_problem_is_of_the_model_as_compiled(tmp_path):
+    """One processor tied to a table is specified; the members the table makes of it are what is solved."""
+    from nexus_core import problem
+    example = Path(__file__).resolve().parent.parent / "nexus_core" / "examples" / "dairy_region.nxm"
+    result = build(example)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    found = problem.view(directory)
+    assert found["expanded"] and found["populations"][0]["members"] == 200
+    assert found["counts"]["specified"] == 13 and found["counts"]["variables"] == 13 + 200 * 5
+    one = next(v for v in found["variables"] if v["name"] == "Region.Farms.F0001.milk")
+    assert one["population"] == "Farms" and one["carrier"] == "Milk"
+    # What a table feeds a member is observed, with the line of the model that says the feed
+    fed = [r for r in found["relations"] if r["target"] == one["id"] and r["origin"] == "observed"]
+    assert fed and fed[0]["text"].startswith("feed Farms.milk from FarmData") and fed[0]["line"] > 0
+    # A sum over the population has every member as a term
+    assert max(len(r.get("terms", [])) for r in found["relations"]) >= 200
+    solve(directory, "base")
+    report = problem.check(directory)
+    assert report["holds"] == found["counts"]["relations"] and not report["broken"] and not report["partial"]
+    # As specified only, when asked so: the members are counted and said to be left out
+    short = problem.view(directory, expand=False)
+    assert short["counts"]["variables"] == 13 and short["counts"]["left_out"] > 0 and not short["expanded"]

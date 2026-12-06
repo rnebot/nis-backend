@@ -17,6 +17,18 @@ What an engine accepts is also worked out on the model, processor by processor, 
 diagram can show what can be picked for it before anything is picked: the engine is chosen
 first, then the part.
 
+Engines are reached through questions. A question is said in plain words, has a scope (what it
+is asked of) and a shape of answer; several engines may answer the same question, and because
+the shape is that of the question their answers can be set side by side. A question no engine
+answers yet is still listed: it says what the tool is meant to be asked.
+
+    scope   part    a part of the model, cut out: what crosses its edge is taken as it is
+            focus   the whole model is worked on; a selection says what the answer is read of
+            whole   the whole model, nothing to pick
+    shape   structure (processors or selections, as text for a model), table, ranges (numbers
+            that are not single values), states (several ways the model can be), split (shares
+            among those who claim)
+
 An answer is never merged by itself. The analyst takes it into the model literally (as text,
 under a comment that says where it came from) or keeps it by reference (a file of the case
 study, in `contributions/`). Both carry the same provenance: the engine and its version, when
@@ -259,8 +271,23 @@ def _brightway_ask(directory, part, options):
 
 # -- the registry ------------------------------------------------------------------------------------
 
+QUESTIONS = [
+    {"id": "as_one", "question": "What is this part, seen as one processor?", "scope": "part", "shape": "structure"},
+    {"id": "loops", "question": "What loops are there?", "scope": "part", "shape": "structure"},
+    {"id": "behind", "question": "What is behind this processor?", "scope": "part", "shape": "table"},
+    {"id": "loop_account", "question": "How far does this loop close, and what does closing it take?", "scope": "focus", "shape": "table"},
+    {"id": "reusable", "question": "How reusable is this waste?", "scope": "focus", "shape": "table"},
+    {"id": "possible", "question": "What states of the model are possible, and what binds?", "scope": "whole", "shape": "ranges"},
+    {"id": "clash", "question": "Which statements cannot hold together?", "scope": "whole", "shape": "table"},
+    {"id": "share", "question": "How can a limit be shared among those who claim it?", "scope": "focus", "shape": "split"},
+    {"id": "holds_together", "question": "Would those who take part in this arrangement stay in it, and what does each add?",
+     "scope": "part", "shape": "split"},
+    {"id": "preferred", "question": "Which way does each stakeholder prefer, by the weights they give to the indicators?",
+     "scope": "whole", "shape": "table"},
+]
+
 ENGINES = [
-    {"id": "box", "name": "As one processor", "kind": "native",
+    {"id": "box", "name": "As one processor", "kind": "native", "answers": "as_one",
      "accepts": "Any part of the model: one processor or many, at any level, seen whole or as one carrier.",
      "mapping": "None: what crosses the edge of the part is added up by carrier and direction; what it holds and ties to "
                 "nothing is added too.",
@@ -271,7 +298,7 @@ ENGINES = [
      "rule": {"min": 1, "max": None}, "options": lambda: [
          {"name": "name", "title": "Name", "help": "The name of the processor that stands for the part"}],
      "admits": _box_admits, "ask": _box},
-    {"id": "loops", "name": "Loops", "kind": "native",
+    {"id": "loops", "name": "Loops", "kind": "native", "answers": "loops",
      "accepts": "Two or more processors without parts that both take from and give to others. A processor with parts is "
                 "not accepted: its parts are.",
      "mapping": "Processors are nodes, exchanges inside the part are arrows; what crosses the edge of the part is not followed.",
@@ -283,7 +310,7 @@ ENGINES = [
      "runs": "Here, at once.",
      "needs": "A built model; a solved scenario to say which amounts are determined.",
      "rule": {"min": 2, "max": None}, "options": lambda: [], "admits": _loops_admits, "ask": _loops},
-    {"id": "brightway", "name": "Brightway: what is behind a processor", "kind": "outside",
+    {"id": "brightway", "name": "Brightway", "kind": "outside", "answers": "behind",
      "accepts": "One processor without parts: a black box whose inside is to be understood.",
      "mapping": "By words: the name of the processor, or words given, are searched for among the activities of a database. "
                 "The analyst chooses the activity; NIS does not claim they are the same thing.",
@@ -305,9 +332,20 @@ def engine_of(engine_id):
     return found
 
 
+def question_of(question_id):
+    return next(q for q in QUESTIONS if q["id"] == question_id)
+
+
+def questions():
+    """What the tool can be asked, and by which engines each question is answered; none yet for some."""
+    return [{**q, "engines": [e["id"] for e in ENGINES if e["answers"] == q["id"]]} for q in QUESTIONS]
+
+
 def listing():
     """The engines and what each states of itself."""
-    return [{"id": e["id"], "name": e["name"], "kind": e["kind"], "rule": e["rule"],
+    return [{"id": e["id"], "name": e["name"], "kind": e["kind"], "rule": e["rule"], "answers": e["answers"],
+             "question": question_of(e["answers"])["question"], "scope": question_of(e["answers"])["scope"],
+             "shape": question_of(e["answers"])["shape"],
              "unavailable": e["available"]() if "available" in e else "",
              "statement": [{"point": p, "words": e[p]} for p in POINTS]} for e in ENGINES]
 
@@ -353,7 +391,8 @@ def ask(directory, engine_id, spec, options=None):
     answer = engine["ask"](directory, part, options)
     version = answer.pop("engine_version", "") or __version__
     return {**answer,
-            "provenance": {"engine": engine["id"], "engine_name": engine["name"], "kind": engine["kind"], "version": version,
+            "shape": question_of(engine["answers"])["shape"],
+            "provenance": {"question": question_of(engine["answers"])["question"], "engine": engine["id"], "engine_name": engine["name"], "kind": engine["kind"], "version": version,
                            "asked": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                            "build": directory.name, "selection": selections.clean(spec), "options": options,
                            "members": part["members"], "left_out": left_out,

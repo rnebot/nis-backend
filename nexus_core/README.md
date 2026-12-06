@@ -349,6 +349,45 @@ case study). Brightway runs in its own environment as a separate process
 (`NIS_BRIGHTWAY_PYTHON`, `NIS_BRIGHTWAY_DIR`); it is there to try what an outside engine asks
 of the mechanism, not as the engine NIS depends on.
 
+## Questions, and the whole model as a problem other tools read
+
+Engines are reached through questions (`GET /api/questions`). A question is said in plain
+words, has a scope and a shape of answer; several engines may answer one question, and their
+answers can then be set side by side. Questions no engine answers yet are listed too.
+
+| Scope | What is worked on |
+|---|---|
+| `part` | a part of the model, cut out |
+| `focus` | the whole model; a selection says what the answer is read of |
+| `whole` | the whole model |
+
+Methods that look for the states a model can be in need the model said as everything that
+holds at once. `nexus_core/problem.py` says it so, for a whole model in one scenario and
+period: a variable per interface, a relation per definition (`target = const + sum of coef *
+variable`), the limits as bounds, each with the line of the model it comes from.
+
+    python -m nexus_core problem MODEL.nxm --scenario base --json view.json --lp view.lp --check
+
+`GET /api/builds/{id}/problem` gives the same (`format=lp` for the LP file, which HiGHS, CBC,
+glpsol and others read). The LP file has no objective: what is asked is whether a state exists.
+
+In the reference solver, several definitions of one variable are alternatives ranked by a
+policy. In the view they are all relations meant to hold; where two disagree there is no state,
+which is a finding. Relations marked `implied` repeat another backwards and are left out of the
+LP file.
+
+The view is of the model as compiled, not as specified. One processor tied to a table is what
+the model says; the members the table makes of it are what is solved, and they are written out
+here one by one (`dairy_region`: 13 variables specified, 1 013 compiled). What a table feeds a
+member is an observed relation, traced to the `feed` line. Above 500 000 variables the members
+are counted and left out, and the view says so.
+
+`--check` sets the reference solution against the view. Over the 44 models of the workspace
+that solve: 23 540 relations hold, 1 310 are ones the solver dismissed as conflicts, and 2 are
+sums the solver made of the parts known at the time, of which a part became known afterwards
+(a whole and its part depending on each other, in `15_graph_solver_euro_example`). None is
+unexplained.
+
 ## Tables side by side, shapes, and a change of scale said once
 
 A query may put other tables beside its own, by a column that says which rows are of the same
@@ -546,6 +585,15 @@ lock and snapshot, so the same lock gives the same build with or without a netwo
 * One provider so far: `eurostat`. A provider is a function from (code, filters) to a table.
 
 ## Datasets of a provider, and mapping them onto the model
+
+Providers: `eurostat`, `comext`, `faostat`, `oecd`, `fadn`, `ine`, `istac`, `europa`, and, read by
+one reader of SDMX, `ilostat` (labour), `imf` (trade in goods by partner under `IMF.STA,IMTS`,
+among others) and `undata` (energy balances, environmental accounts). `comtrade` is UN Comtrade,
+world trade in goods by product and partner, in US dollars and kilograms; it is asked through
+the door that needs no key, one period at a time and 500 rows to a question.
+
+    source Jobs dataset "ilostat:DF_EMP_TEMP_SEX_AGE_NB" { @REF_AREA = "ESP" @SEX = "SEX_T" @startPeriod = "2021" }
+    source Milk dataset "comtrade:C/A/HS" { @reporterCode = "724" @cmdCode = "0401" @time = "2022" }
 
 Before a model asks for anything, the user browses (`catalogue.py`, page "External datasets"
 of nis-gui):

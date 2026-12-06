@@ -258,6 +258,41 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     layers = geolayers(directory, folder, values)
     write(folder, "values", values)
     write(folder, "exchanges", carried)
+    # The model as compiled: what the specification became and was sent to be solved. It is a
+    # result of the run, not a part of the specification
+    compiled, sizes = [], {}
+    try:
+        from . import problem
+        for scenario in names:
+            for period in store.read_meta(directory).get("periods") or [""]:
+                found = problem.view(directory, scenario, period)
+                sizes.setdefault("specified", found["counts"]["specified"])
+                sizes.setdefault("compiled", found["counts"]["variables"])
+                sizes.setdefault("relations", found["counts"]["relations"])
+                sizes.setdefault("populations", [{"name": p["name"], "members": p["members"]} for p in found["populations"]])
+                sizes.setdefault("expanded", found["expanded"])
+                of = {v["id"]: v for v in found["variables"]}
+                for r in found["relations"]:
+                    v = of.get(r["target"])
+                    if v is None:
+                        continue
+                    if not r["linear"]:
+                        gives = "not linear: " + ", ".join(of[x]["name"] for x in r["reads"] if x in of)
+                    elif len(r["terms"]) > 6:
+                        gives = f"{r['const']:g} + {len(r['terms'])} terms" if r["const"] else f"sum of {len(r['terms'])} terms"
+                    else:
+                        gives = " + ".join(([f"{r['const']:g}"] if r["const"] or not r["terms"] else [])
+                                           + [f"{c:g} × {of[x]['name']}" if c != 1 else of[x]["name"]
+                                              for x, c in r["terms"] if x in of])
+                    compiled.append({"scenario": scenario, "period": period, "processor": v["processor"],
+                                     "interface": v["interface"], "carrier": v["carrier"], "unit": v["unit"],
+                                     "made from": v.get("population", "written in the model"), "is": gives,
+                                     "origin": r["origin"], "rule": r["rule"], "observer": r["observer"],
+                                     "implied": r["implied"], "statement": r["text"],
+                                     "file": r["file"] or case["main"], "line": r["line"]})
+    except (ValueError, KeyError, OSError):
+        compiled = []
+    write(folder, "compiled model", compiled)
     write(folder, "indicators", indicators)
     write(folder, "claims", claimed)
     write(folder, "limits gone beyond", beyond)
@@ -271,7 +306,7 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
         hints[safe] = {"path": "processor", "value": numbers[0] if numbers else "", "single": ["scenario", "period"]}
     run = {"format": "nis-run", "version": 1, "solver": f"nexus_core {__version__}", "kind": "nexus_core",
            "when": time.strftime("%Y-%m-%d %H:%M:%S"), "build": result["build_id"], "scenarios": names,
-           "model": case["main"], "hints": hints, "layers": layers,
+           "model": case["main"], "hints": hints, "layers": layers, "compiled": sizes,
            # What the solver was told for each scenario of the run
            "policy": {s["scenario"]: s.get("policy", {}) for s in summaries},
            "samples": max((s.get("samples", {}).get("asked", 0) for s in summaries), default=0),

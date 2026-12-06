@@ -208,11 +208,19 @@ def get_file(url, path, limit=None):
         temporary.unlink(missing_ok=True)
 
 
-def get_text(url, accept=None):
+def get_text(url, accept=None, tries=1):
+    """The text at an address. "tries" is for a provider that refuses now and then for no reason
+    of the request (one of its servers does, another does not): it is asked again, a moment later."""
     call = urllib.request.Request(url, headers={"User-Agent": AGENT, **({"Accept": accept} if accept else {})})
     try:
-        with urllib.request.urlopen(call, timeout=TIMEOUT) as answer:
-            return answer.read().decode("utf-8")
+        for left in range(tries - 1, -1, -1):
+            try:
+                with urllib.request.urlopen(call, timeout=TIMEOUT) as answer:
+                    return answer.read().decode("utf-8")
+            except urllib.error.HTTPError as e:
+                if not left or e.code not in (403, 429, 502, 503, 504):
+                    raise
+                time.sleep(1.5)
     except urllib.error.HTTPError as e:
         raise FetchError(f"The provider answered {e.code} {e.reason}")
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
@@ -315,7 +323,61 @@ def oecd(code, filters):
     return table, url
 
 
-def sdmx_csv(text, dimensions):
+# -- Others that speak SDMX the same way: ILOSTAT, IMF, UN data ------------------------------
+
+SDMX_CSV_1 = "application/vnd.sdmx.data+csv;version=1.0.0"
+# rest: where it answers. agency: who keeps its dataflows when it is one; with several, a dataset
+# is named "agency,dataflow". flat: it is asked for one row per value. keep: of the many columns it
+# sends with every value, those kept beside the dimensions.
+SDMX_REST = {
+    "ilostat": {"title": "ILOSTAT", "rest": "https://sdmx.ilo.org/rest", "agency": "ILO", "accept": SDMX_CSV, "flat": True, "tries": 6,
+                "keep": ("UNIT_MEASURE", "UNIT_MULT", "SOURCE", "NOTE_INDICATOR", "NOTE_CLASSIF", "NOTE_SOURCE")},
+    "imf": {"title": "IMF", "rest": "https://api.imf.org/external/sdmx/2.1", "agency": None, "accept": SDMX_CSV_1,
+            "flat": False, "keep": ("UNIT", "SCALE", "STATUS", "TRADE_FLOW", "VALUATION")},
+    "undata": {"title": "UN data", "rest": "https://data.un.org/ws/rest", "agency": None, "accept": SDMX_CSV, "flat": True,
+               "keep": ("UNIT_MEASURE", "UNIT_MULT")},
+}
+
+
+def sdmx_flow(name, code):
+    """Who keeps a dataflow of such a provider, and its name."""
+    fixed = SDMX_REST[name]["agency"]
+    agency, _, flow = (fixed, ",", code) if fixed else code.partition(",")
+    if not flow or not re.fullmatch(r"[A-Za-z0-9_.\-]+", agency or "") or not re.fullmatch(r"[A-Za-z0-9_.@\-]+", flow):
+        raise FetchError("A dataset here is written as its name" if fixed
+                         else "A dataset here is written as who keeps it, a comma and its name")
+    return agency, flow
+
+
+def sdmx_rest(name, code, filters):
+    """A dataflow of a provider that speaks SDMX. The attributes are its dimensions with the codes
+    wanted; TIME_PERIOD takes the periods wanted, or startPeriod and endPeriod the first and the last."""
+    from . import catalogue
+    said = SDMX_REST[name]
+    agency, flow = sdmx_flow(name, code)
+    names = [d["name"] for d in catalogue.structure(name, code)["dimensions"] if not d.get("free")]
+    asked = {p: v[0] for k, v in filters.items() for p in PERIODS if k.lower() == p.lower()}
+    filters = _same(filters, names + ["time", "TIME_PERIOD"], "this dataflow")
+    periods = filters.pop("time", None) or filters.pop("TIME_PERIOD", None)
+    filters.pop("TIME_PERIOD", None)
+    if periods:
+        asked.setdefault("startPeriod", min(periods))
+        asked.setdefault("endPeriod", max(periods))
+    key = ".".join("+".join(filters.get(n, [])) for n in names)
+    url = (f"{said['rest']}/data/{agency},{urllib.parse.quote(flow, safe='@')}{',' if said['flat'] else ''}/"
+           + urllib.parse.quote(key, safe="+.") + "?"
+           + urllib.parse.urlencode(sorted(asked.items()) + ([("dimensionAtObservation", "AllDimensions")] if said["flat"] else [])))
+    text = get_text(url, accept=said["accept"], tries=said.get("tries", 1))
+    if text.lstrip().startswith("<"):
+        raise FetchError("The provider did not answer with a table; it may have nothing for what was asked")
+    table = sdmx_csv(text, names, keep=said["keep"])
+    if periods:
+        import pyarrow.compute as pc
+        table = table.filter(pc.is_in(table["time"], pa.array(periods, pa.string())))
+    return table, url
+
+
+def sdmx_csv(text, dimensions, keep=None):
     """An answer in SDMX-CSV as a cube: the dimensions, "time" (its TIME_PERIOD), "value" (its
     OBS_VALUE), and as attributes "flag" (its OBS_STATUS) and the others of the provider.
     UNIT_MULT, when there, is the power of ten the values are in.
@@ -327,12 +389,20 @@ def sdmx_csv(text, dimensions):
         raise FetchError("The answer of the provider is not understood: no OBS_VALUE")
     try:
         table = pacsv.read_csv(io.BytesIO(text.encode("utf-8")), convert_options=pacsv.ConvertOptions(
-            column_types={n: pa.float64() if n == "OBS_VALUE" else pa.string() for n in names},
-            strings_can_be_null=True))
+            column_types={n: pa.string() for n in names}, strings_can_be_null=True))
+        # A value that is not a number (":" for none, at some providers) is no value
+        import pyarrow.compute as pc
+        said = table["OBS_VALUE"]
+        number = pc.match_substring_regex(said, r"^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$")
+        values = pc.cast(pc.utf8_trim_whitespace(pc.if_else(pc.fill_null(number, False), said, pa.scalar(None, pa.string()))),
+                         pa.float64())
+        table = table.set_column(table.column_names.index("OBS_VALUE"), "OBS_VALUE", values)
     except (pa.ArrowInvalid, pa.ArrowTypeError) as e:
         raise FetchError(f"The answer of the provider is not understood: {e}")
     renamed = {"OBS_VALUE": "value", "OBS_STATUS": "flag", "TIME_PERIOD": "time"}
     kept = [n for n in table.column_names if n not in ("DATAFLOW", "STRUCTURE", "STRUCTURE_ID", "ACTION")]
+    if keep is not None:
+        kept = [n for n in kept if n in dimensions or n in renamed or n in keep]
     return cube(pa.table({renamed.get(n, n): table[n] for n in kept}), dimensions, "time")
 
 
@@ -661,5 +731,81 @@ def europa(code, filters):
     return narrowed(table, filters, "this file"), file["address"]
 
 
-PROVIDERS = {"eurostat": eurostat, "comext": comext, "oecd": oecd, "faostat": faostat, "fadn": fadn,
-             "ine": ine, "istac": istac, "europa": europa}
+# -- UN Comtrade ---------------------------------------------------------------------
+
+COMTRADE = "https://comtradeapi.un.org/public/v1/preview/"
+COMTRADE_DATASETS = {"C/A/HS": "Trade in goods by product (Harmonized System), yearly",
+                     "C/M/HS": "Trade in goods by product (Harmonized System), monthly"}
+COMTRADE_DIMENSIONS = ("reporterCode", "partnerCode", "cmdCode", "flowCode")
+COMTRADE_MOST = 500          # the most rows the open door of Comtrade gives to one question
+COMTRADE_PERIODS = 12        # it takes one period in a question: the most that are asked one after another
+COMTRADE_PAUSE = 1.5         # and it wants a moment between questions
+
+
+def comtrade(code, filters):
+    """Trade in goods as countries report it to the United Nations, through the door that needs no key.
+    The attributes are reporterCode, partnerCode, cmdCode (product), flowCode (X exports, M imports) and
+    measure (USD the value, KG the net weight); TIME_PERIOD the periods, or startPeriod and endPeriod.
+    """
+    if code not in COMTRADE_DATASETS:
+        raise FetchError(f"A dataset of Comtrade is one of: {', '.join(COMTRADE_DATASETS)}")
+    asked = {k.lower(): v[0] for k, v in filters.items() if k.lower() in ("startperiod", "endperiod")}
+    filters = _same(filters, list(COMTRADE_DIMENSIONS) + ["measure", "time", "TIME_PERIOD"], "Comtrade")
+    periods = filters.pop("time", None) or filters.pop("TIME_PERIOD", None)
+    filters.pop("TIME_PERIOD", None)
+    measures = filters.pop("measure", None) or ["USD", "KG"]
+    if not periods:
+        if not asked:
+            raise FetchError("Comtrade needs the periods wanted: TIME_PERIOD, or startPeriod and endPeriod")
+        first, last = asked.get("startperiod", asked.get("endperiod")), asked.get("endperiod", asked.get("startperiod"))
+        if not (first[:4].isdigit() and last[:4].isdigit()):
+            raise FetchError("A period of Comtrade is a year, as 2022, or a month, as 202203")
+        if code == "C/A/HS":
+            periods = [str(y) for y in range(int(first[:4]), int(last[:4]) + 1)]
+        else:
+            first, last = (first.replace("-", "") + "01")[:6], (last.replace("-", "") + "12")[:6]
+            periods = [f"{y}{m:02d}" for y in range(int(first[:4]), int(last[:4]) + 1) for m in range(1, 13)
+                       if first <= f"{y}{m:02d}" <= last]
+    periods = [p.replace("-", "") for p in periods]
+    if len(periods) > COMTRADE_PERIODS:
+        raise FetchError(f"Comtrade is asked period by period, {COMTRADE_PERIODS} at most; {len(periods)} are asked")
+    if not filters.get("reporterCode") or not filters.get("cmdCode"):
+        raise FetchError("Comtrade needs at least who reports (reporterCode) and the products (cmdCode; TOTAL for all)")
+    query = {name: ",".join(filters[name]) for name in COMTRADE_DIMENSIONS if filters.get(name)}
+    query.setdefault("partnerCode", "0")          # the world, when no partner is asked
+    query.setdefault("flowCode", "X,M")
+    url = COMTRADE + code + "?" + urllib.parse.urlencode({**query, "period": ",".join(periods)}, safe=",")
+    data = []
+    for at, period in enumerate(periods):
+        one = COMTRADE + code + "?" + urllib.parse.urlencode({**query, "period": period}, safe=",")
+        for left in (2, 1, 0):
+            if at or left < 2:
+                time.sleep(COMTRADE_PAUSE * (1 if left == 2 else 3))
+            try:
+                answer = get_json(one)
+                break
+            except FetchError as e:
+                if not left or "429" not in str(e):
+                    raise
+        found = answer.get("data") if isinstance(answer, dict) else None
+        if found is None:
+            raise FetchError("The answer of Comtrade is not understood")
+        if len(found) >= COMTRADE_MOST:
+            raise FetchError(f"Comtrade gives {COMTRADE_MOST} rows to a question asked without a key, and {period} has "
+                             "more: ask fewer products or partners")
+        data += found
+    rows = []
+    for r in data:
+        for measure, value in (("USD", r.get("primaryValue")), ("KG", r.get("netWgt"))):
+            if measure in measures and value is not None:
+                rows.append({**{name: str(r.get(name)) for name in COMTRADE_DIMENSIONS}, "measure": measure,
+                             "time": str(r.get("period")), "value": float(value),
+                             "flag": "estimated" if measure == "KG" and r.get("isNetWgtEstimated") else None})
+    schema = pa.schema([(n, pa.string()) for n in (*COMTRADE_DIMENSIONS, "measure", "time")]
+                       + [("value", pa.float64()), ("flag", pa.string())])
+    return cube(pa.Table.from_pylist(rows, schema=schema), [*COMTRADE_DIMENSIONS, "measure"], "time"), url
+
+
+PROVIDERS = {"comtrade": comtrade, "eurostat": eurostat, "comext": comext, "oecd": oecd, "faostat": faostat, "fadn": fadn,
+             "ine": ine, "istac": istac, "europa": europa,
+             **{name: (lambda code, filters, name=name: sdmx_rest(name, code, filters)) for name in SDMX_REST}}

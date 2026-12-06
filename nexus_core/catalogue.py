@@ -11,7 +11,9 @@ A provider offers two functions: datasets() gives rows (code, title, kind, folde
 updated, start, end, values) and structure(code) gives the dimensions with their codes.
 
 The providers are those of the old NIS: Eurostat, COMEXT (the trade and production part of
-Eurostat, served apart), FAOSTAT, OECD and FADN. Each is asked where it answers today, which
+Eurostat, served apart), FAOSTAT, OECD and FADN; and, added since, INE, ISTAC, data.europa.eu,
+UN Comtrade (world trade in goods by product), ILOSTAT (labour), IMF (trade by partner, among
+others) and UN data, the last three through one reader of SDMX. Each is asked where it answers today, which
 is nowhere the old addresses.
 """
 import csv
@@ -30,7 +32,11 @@ from .providers import FetchError
 
 TITLES = {"eurostat": "Eurostat", "comext": "COMEXT (Eurostat, trade and production)", "faostat": "FAOSTAT",
           "oecd": "OECD", "fadn": "FADN (files exported by hand)", "ine": "INE (Spain)", "istac": "ISTAC (Canary Islands)",
-          "europa": "data.europa.eu (ministries, European institutions, national portals)"}
+          "europa": "data.europa.eu (ministries, European institutions, national portals)",
+          "comtrade": "UN Comtrade (world trade in goods by product and partner)",
+          "ilostat": "ILOSTAT (labour, International Labour Organization)",
+          "imf": "IMF (trade in goods by partner, balance of payments, prices)",
+          "undata": "UN data (energy balances, national accounts, SEEA)"}
 
 
 EMPTY = pa.schema([(n, pa.string()) for n in ("code", "title", "kind", "folder", "updated", "start", "end")]
@@ -192,6 +198,71 @@ def oecd_structure(code, text=None):
         raise FetchError("A dataset of OECD is written as who keeps it, a comma and its name")
     text = text if text is not None else providers.get_text(OECD_STRUCTURE.format(agency=agency, flow=flow))
     return sdmx_structure(code, text, used=True)
+
+
+# -- Others that speak SDMX the same way: ILOSTAT, IMF, UN data ------------------------------
+
+def sdmx_datasets(name, text=None):
+    """The dataflows of a provider that speaks SDMX."""
+    said = providers.SDMX_REST[name]
+    root = _parsed(text if text is not None else providers.get_text(
+        f"{said['rest']}/dataflow" + (f"/{said['agency']}" if said["agency"] else ""), tries=said.get("tries", 1)))
+    rows, seen = [], set()
+    for f in root.iter(f"{{{SDMX['s']}}}Dataflow"):
+        code = f.get("id") if said["agency"] else f"{f.get('agencyID')},{f.get('id')}"
+        # A copy of a dataset as it was on a day (a "vintage") is not another dataset
+        if code in seen or re.search(r"_\d{4}_[A-Z]{3}_VINTAGE$", f.get("id") or ""):
+            continue
+        seen.add(code)
+        rows.append({"code": code, "title": _name(f), "kind": "dataflow", "folder": f.get("agencyID") or "", "updated": "",
+                     "start": "", "end": "", "values": None})
+    if not rows:
+        raise FetchError("The list of datasets of the provider is not understood")
+    return rows
+
+
+def sdmx_flow_structure(name, code, text=None):
+    agency, flow = providers.sdmx_flow(name, code)
+    said = providers.SDMX_REST[name]
+    text = text if text is not None else providers.get_text(
+        f"{said['rest']}/dataflow/{agency}/{flow}/latest?references=all&detail=referencepartial",
+        tries=said.get("tries", 1))
+    return sdmx_structure(code, text, used=True)
+
+
+# -- UN Comtrade ---------------------------------------------------------------------
+
+COMTRADE_LISTS = "https://comtradeapi.un.org/files/v1/app/reference/"
+
+
+def comtrade_datasets():
+    return [{"code": code, "title": title, "kind": "dataset", "folder": "Goods", "updated": "", "start": "1962", "end": "",
+             "values": None} for code, title in providers.COMTRADE_DATASETS.items()]
+
+
+def comtrade_structure(code):
+    if code not in providers.COMTRADE_DATASETS:
+        raise FetchError(f"A dataset of Comtrade is one of: {', '.join(providers.COMTRADE_DATASETS)}")
+    reporters, partners, products = _together([
+        lambda: providers.get_json(COMTRADE_LISTS + "Reporters.json"),
+        lambda: providers.get_json(COMTRADE_LISTS + "partnerAreas.json"),
+        lambda: providers.get_json(COMTRADE_LISTS + "HS.json")])
+    def areas(found, key):
+        return [{"code": str(r[key]), "title": r.get("text") or ""} for r in found.get("results", []) if r.get(key) is not None]
+    goods = [{"code": str(r["id"]), "title": re.sub(r"^\S+ - ", "", r.get("text") or ""),
+              **({"parent": str(r["parent"])} if r.get("parent") not in (None, "#") else {})}
+             for r in products.get("results", []) if r.get("id") not in (None, "ALL", "AG2", "AG4", "AG6")]
+    if not goods or not areas(reporters, "reporterCode"):
+        raise FetchError("The lists of Comtrade are not understood")
+    return {"code": code, "title": providers.COMTRADE_DATASETS[code], "dimensions": [
+        {"name": "reporterCode", "title": "Who reports", "codes": areas(reporters, "reporterCode")},
+        {"name": "partnerCode", "title": "Partner (0 is the world)", "codes": areas(partners, "PartnerCode")},
+        {"name": "cmdCode", "title": "Product (Harmonized System)", "codes": goods},
+        {"name": "flowCode", "title": "Flow", "codes": [{"code": "X", "title": "Exports"}, {"code": "M", "title": "Imports"},
+                                                       {"code": "RX", "title": "Re-exports"}, {"code": "RM", "title": "Re-imports"}]},
+        {"name": "measure", "title": "Measure", "codes": [{"code": "USD", "title": "Trade value, US dollars"},
+                                                          {"code": "KG", "title": "Net weight, kilograms"}]},
+        {"name": "time", "title": "Time", "codes": [], "free": True}]}
 
 
 # -- FAOSTAT -------------------------------------------------------------------------
@@ -448,12 +519,20 @@ def europa_structure(code):
 CATALOGUES = {"eurostat": (eurostat_datasets, eurostat_structure), "comext": (comext_datasets, comext_structure),
               "faostat": (faostat_datasets, faostat_structure), "oecd": (oecd_datasets, oecd_structure),
               "fadn": (fadn_datasets, fadn_structure), "ine": (ine_datasets, ine_structure),
-              "istac": (istac_datasets, istac_structure), "europa": (None, europa_structure)}
+              "istac": (istac_datasets, istac_structure), "europa": (None, europa_structure),
+              "comtrade": (comtrade_datasets, comtrade_structure),
+              **{name: ((lambda name=name: sdmx_datasets(name)), (lambda code, name=name: sdmx_flow_structure(name, code)))
+                 for name in providers.SDMX_REST}}
 # Too long to keep: searched at the provider
 SEARCHED = {"europa": europa_search}
 # Read from this machine each time: nothing of them is kept
 LOCAL = {"fadn"}
-NOTES = {"faostat": "FAOSTAT gives each dataset as one file. Opening a dataset downloads it whole the first time "
+NOTES = {"comtrade": "Asked through the door that needs no key, which gives 500 rows to a question: ask few products, "
+                     "partners and periods at a time. Values in US dollars and net weight in kilograms.",
+         "ilostat": "The server of ILOSTAT refuses now and then for no reason; it is asked again by itself, so a list may take a while.",
+         "imf": "For trade, look for IMTS (trade in goods by partner country). A dataset is named by who keeps it and its name.",
+         "undata": "Few datasets, of several bodies: energy balances and energy statistics (UNSD), environmental accounts.",
+         "faostat": "FAOSTAT gives each dataset as one file. Opening a dataset downloads it whole the first time "
                     "(its size is in the list); after that it is read from this machine.",
          "ine": "Titles are in Spanish. The first time, the list takes a minute: INE is asked operation by operation.",
          "istac": "Titles are in Spanish. The first time, the list takes a minute.",
