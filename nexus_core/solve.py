@@ -166,6 +166,10 @@ def tables_of(directory, period, x, known, parameters, benchmarks, internal, ext
         if i["var"] >= 0:
             own[i["processor_id"]][i["name"]] = i
     local = [r for r in store.rows(store.read_table(directory, "indicators")) if r.get("local")]
+    said = defaultdict(dict)            # what is said of each processor with @key = value
+    stated = store.read_table(directory, "attributes")
+    for a in store.rows(stated) if stated is not None else []:
+        said[a["processor_id"]][a["key"]] = a["value"]
     values, rows = {}, []
     for p in processors:
         mine = own[p["id"]]
@@ -176,18 +180,38 @@ def tables_of(directory, period, x, known, parameters, benchmarks, internal, ext
             if name in mine:
                 var = mine[name]["var"]
                 return x[var] if known[var] else np.nan
+            # Another local indicator of the same processor, worked out before this one
+            if (p["id"], name) in values:
+                return values[(p["id"], name)]
+            # Something said of the processor, when it is a number
+            if name in said[p["id"]]:
+                try:
+                    return float(said[p["id"]][name])
+                except ValueError:
+                    return np.nan
             base, _, direction = name.rpartition("_")
             found = [i["var"] for i in mine.values() if i["carrier"] == base and i["direction"] == direction]
             if not found:
                 raise KeyError(name)
             return sum(x[v] if known[v] else np.nan for v in found)
-        for r in local:
-            try:
-                value = indicator_value(r, leaf)
-            except KeyError:
-                continue                  # the processor has not what the indicator reads
+        # A local indicator may read another one: those that cannot be worked out yet are tried
+        # again, until a round brings nothing new
+        pending, done = list(local), []
+        while pending:
+            waiting = []
+            for r in pending:
+                try:
+                    done.append((r, indicator_value(r, leaf)))
+                    if np.isfinite(done[-1][1]):
+                        values[(p["id"], r["name"])] = done[-1][1]
+                except KeyError:
+                    waiting.append(r)     # the processor has not what the indicator reads, or not yet
+            if len(waiting) == len(pending):
+                break
+            pending = waiting
+        order = {r["name"]: at for at, r in enumerate(local)}
+        for r, value in sorted(done, key=lambda d: order[d[0]["name"]]):
             if np.isfinite(value):
-                values[(p["id"], r["name"])] = value
                 verdicts = judged(value, r["unit"], r.get("benchmarks") or "", benchmarks)
                 category = "; ".join(j["category"] or j["label"] for j in verdicts)
                 rows.append({"period": period, "processor": p["path"], "indicator": r["name"], "value": value,
@@ -209,6 +233,13 @@ def tables_of(directory, period, x, known, parameters, benchmarks, internal, ext
                 value, interface = values.get((p["id"], c)), own[p["id"]].get(c)
                 if value is None and interface is not None and known[interface["var"]]:
                     value = float(x[interface["var"]] if scoped is None else scoped[interface["var"]])
+                if value is None and interface is None and c in said[p["id"]]:
+                    # Something said of the processor: a number when it is one, its words otherwise
+                    try:
+                        value = float(said[p["id"]][c])
+                    except ValueError:
+                        cells.append(said[p["id"]][c])
+                        continue
                 cells.append(value if value is not None and np.isfinite(value) else None)
             if any(c is not None for c in cells):
                 lines.append({"processor": p["path"], "values": cells})

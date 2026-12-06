@@ -60,6 +60,17 @@ SHEETS = [
          {"name": "unit", "title": "Unit", "help": "The unit of what the formula gives"},
          {"name": "benchmarks", "title": "Benchmarks", "help": "The benchmarks that judge it, with commas"},
          {"name": "description", "title": "Description", "help": "What it tells"}]},
+    {"kind": "matrices", "title": "Matrices", "statement": "Matrix",
+     "description": "Tables of the results: a row for each processor, a column for each thing named of it: a local indicator, "
+                    "something said of the processor (@key = value), or an interface.",
+     "columns": [
+         {"name": "name", "title": "Matrix", "help": "Its name: letters, digits and _"},
+         {"name": "description", "title": "Description", "help": "What the table shows"},
+         {"name": "of", "title": "Processors", "help": "Which processors are its rows: a path, with * for any name, as Region.*; empty for all"},
+         {"name": "scope", "title": "Scope", "choices": ["", "total", "internal", "external"],
+          "help": "Which part of each amount is told; empty for all of it"},
+         {"name": "columns", "title": "Columns", "help": "Local indicators, things said of the processors (the key of @key = value) and interfaces, with commas; "
+                  "empty for every interface"}]},
     {"kind": "benchmarks", "title": "Benchmarks", "statement": "Benchmark",
      "description": "Scales that judge an indicator into categories, each from a point of view. A row is one range "
                     "of one benchmark.",
@@ -75,15 +86,6 @@ SHEETS = [
          {"name": "label", "title": "Label", "help": "How the category is told to a reader"},
          {"name": "color", "title": "Colour", "choices": ["", "green", "amber", "red"],
           "help": "The colour the category is shown in: green, amber, red as a traffic light, another name, or a code as #2e7d32"}]},
-    {"kind": "matrices", "title": "Matrices", "statement": "Matrix",
-     "description": "Tables of the results: a row for each processor, a column for each interface or local indicator named.",
-     "columns": [
-         {"name": "name", "title": "Matrix", "help": "Its name: letters, digits and _"},
-         {"name": "description", "title": "Description", "help": "What the table shows"},
-         {"name": "of", "title": "Processors", "help": "Which processors are its rows: a path, with * for any name, as Region.*; empty for all"},
-         {"name": "scope", "title": "Scope", "choices": ["", "total", "internal", "external"],
-          "help": "Which part of each amount is told; empty for all of it"},
-         {"name": "columns", "title": "Columns", "help": "Interfaces and local indicators, with commas; empty for every interface"}]},
 ]
 SHEETS += [
     {"kind": "stakeholders", "title": "Stakeholders", "statement": "Stakeholder",
@@ -1032,3 +1034,10 @@ def write(text, path, kind, rows):
     except TextXError as e:
         raise EditError(f"Not written, the text would not parse (line {e.line}): {getattr(e, 'message', e)}")
     return text
+
+
+# The order of the sheets, as they are filled in: first the lists of codes everything else may
+# name, then what the model is asked with, then who judges and how. A sheet not named here
+# keeps its place after these.
+ORDER = ["codes", "mappings", "parameters", "scenarios", "indicators", "matrices", "stakeholders", "benchmarks"]
+SHEETS.sort(key=lambda s: ORDER.index(s["kind"]) if s["kind"] in ORDER else len(ORDER))

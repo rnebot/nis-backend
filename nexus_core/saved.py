@@ -189,6 +189,7 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     con.execute(VARIABLES)
     said = said_by(directory)
     values, carried, indicators, local, matrices = [], [], [], [], {}
+    judgements = []
     claimed, beyond = [], []
     exchanges = {e["id"]: e for e in store.rows(store.read_table(directory, "exchanges"))}
     for scenario, summary in zip(names, summaries):
@@ -223,6 +224,13 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
                            "op": a.get("op", ""), "limit": _number(a.get("limit")), "value": _number(a.get("value")),
                            "description": a.get("description", "")})
         for i in summary.get("indicators", []):
+            # Every judgement of it apart: a benchmark belongs to its stakeholders, and each has a say
+            for j in i.get("benchmarks", []) or []:
+                judgements.append({"scenario": scenario, "period": i.get("period", ""), "indicator": i.get("name", ""),
+                                   "value": _number(i.get("value")), "unit": i.get("unit", ""),
+                                   "benchmark": j.get("benchmark", ""), "point of view": j.get("group", ""),
+                                   "category": j.get("category") or j.get("label", ""), "color": j.get("color") or "",
+                                   "stakeholders": j.get("stakeholders") or ""})
             indicators.append({"scenario": scenario, "period": i.get("period", ""), "indicator": i.get("name", ""),
                                "kind": "measure" if i.get("measure") else "indicator",
                                "value": _number(i.get("value")), "unit": i.get("unit", ""),
@@ -241,7 +249,12 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
             for line in m["rows"]:
                 matrices.setdefault(m["name"], []).append(
                     {"scenario": scenario, "period": m["period"], "processor": line["processor"],
-                     **{c: _number(v) for c, v in zip(m["columns"], line["values"])}})
+                     **{c: v if isinstance(v, str) else _number(v) for c, v in zip(m["columns"], line["values"])}})
+    for rows_ in matrices.values():
+        # A column with words in it (something said of the processors) is of words all through
+        for c in {k for r in rows_ for k, v in r.items() if isinstance(v, str)} - {"scenario", "period", "processor"}:
+            for r in rows_:
+                r[c] = None if r.get(c) is None else str(r[c])
     # The datasets the model prepares (its queries), as they were for this run: a reference
     # for what the processors and their values were made from
     prepared = []
@@ -309,6 +322,7 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     write(folder, "loop account", accounts)
     write(folder, "outflows taken up", outflows)
     write(folder, "indicators", indicators)
+    write(folder, "judgements", judgements)
     write(folder, "claims", claimed)
     write(folder, "limits gone beyond", beyond)
     write(folder, "local indicators", local)
@@ -420,6 +434,61 @@ def keep_old(root, case_id, source, name="old NIS", note=""):
     return kept
 
 
+LIGHTS = {"green": "accepts", "amber": "tolerates", "yellow": "tolerates", "orange": "tolerates", "red": "rejects"}
+ORDER = {"rejects": 3, "tolerates": 2, "accepts": 1, "": 0}
+
+
+def accepted(columns, said):
+    """Who accepts which way. Stakeholders frame indicators with traffic lights: each benchmark is
+    theirs, and its colour for a value is their word on it. Green is accepted, amber tolerated, red
+    rejected; a claim of theirs that does not hold is rejected too. Nothing is weighed or added up:
+    a way is accepted by a stakeholder when none of their lights is red, and by all when that is so
+    for every one of them. "said" has, for each column, (stakeholders, colour, what) of each word.
+
+    When no way is accepted by all, it says who stands in the way of whom: two stakeholders each of
+    whom accepts some way, but none in common; or one who accepts none.
+    """
+    people = sorted({s for words in said for names, _, _ in words for s in names})
+    rows = []
+    for person in people:
+        cells = []
+        for words in said:
+            mine = [(LIGHTS.get(colour, ""), what) for names, colour, what in words if person in names]
+            worst = max((v for v, _ in mine), key=lambda v: ORDER[v], default="")
+            cells.append({"verdict": worst or ("not said" if mine else ""),
+                          "rejects": [w for v, w in mine if v == "rejects"],
+                          "tolerates": [w for v, w in mine if v == "tolerates"]})
+        rows.append({"stakeholder": person, "cells": cells})
+    overall = []
+    for at in range(len(columns)):
+        verdicts = [r["cells"][at]["verdict"] for r in rows]
+        against = [r["stakeholder"] for r in rows if r["cells"][at]["verdict"] == "rejects"]
+        overall.append({"verdict": "rejected" if against else "tolerated" if "tolerates" in verdicts
+                        else "accepted" if "accepts" in verdicts else "not judged", "by": against})
+    fine = lambda r: {at for at, c in enumerate(r["cells"]) if c["verdict"] in ("accepts", "tolerates")}
+    clashes = []
+    if rows and columns and not any(o["verdict"] in ("accepted", "tolerated") for o in overall):
+        for r in rows:
+            if not fine(r) and any(c["verdict"] == "rejects" for c in r["cells"]):
+                clashes.append({"between": [r["stakeholder"]], "why": "accepts none of these ways",
+                                "over": sorted({w for c in r["cells"] for w in c["rejects"]})})
+        for i, a in enumerate(rows):
+            for b in rows[i + 1:]:
+                if fine(a) and fine(b) and not fine(a) & fine(b):
+                    clashes.append({"between": [a["stakeholder"], b["stakeholder"]],
+                                    "why": "each accepts some way, but none in common",
+                                    "over": sorted({w for r in (a, b) for c in r["cells"] for w in c["rejects"]})})
+        if not clashes and len(rows) > 2:
+            clashes.append({"between": [r["stakeholder"] for r in rows if fine(r)],
+                            "why": "any two of them have a way in common, but no way suits them all",
+                            "over": sorted({w for r in rows for c in r["cells"] for w in c["rejects"]})})
+    return {"stakeholders": rows, "overall": overall, "clashes": clashes}
+
+
+def _names(text):
+    return [n.strip().strip('"') for n in re.split(r"[;,]", text or "") if n.strip().strip('"')]
+
+
 def compared(root, case_id, runs=None):
     """Runs of a case study side by side: a column for each run and scenario, a row for each
     claim, measure and indicator they have by the same name. With no runs named, the newest
@@ -434,6 +503,7 @@ def compared(root, case_id, runs=None):
                 newest.setdefault(r.get("model", ""), r)
         chosen = sorted(newest.values(), key=lambda r: r.get("model", ""))
     columns, rows, order = [], {}, []
+    said = []                    # for each column: (stakeholders, colour, what) of every word on it
 
     def table(run, dataset):
         try:
@@ -451,7 +521,7 @@ def compared(root, case_id, runs=None):
 
     for run in chosen:
         told = {"claims": table(run, "claims"), "indicators": table(run, "indicators"),
-                "beyond": table(run, "limits gone beyond")}
+                "beyond": table(run, "limits gone beyond"), "judgements": table(run, "judgements")}
         seen = sorted({(r["scenario"], r["period"]) for part in told.values() for r in part}) or \
             [(s, "") for s in run.get("scenarios") or [""]]
         for scenario, period in seen:
@@ -459,6 +529,12 @@ def compared(root, case_id, runs=None):
             columns.append({"run": run["name"], "model": Path(run.get("model") or "").stem, "scenario": scenario,
                             "period": period, "when": run.get("when", "")})
             here = lambda part: [r for r in told[part] if (r["scenario"], r["period"]) == (scenario, period)]
+            # A run kept before judgements were: the one colour its indicators have
+            words = [(_names(r["stakeholders"]), r.get("color") or "", r["indicator"])
+                     for r in (here("judgements") if told["judgements"] else here("indicators")) if r.get("stakeholders")]
+            words += [(_names(r["stakeholders"]), {"holds": "green", "does not hold": "red"}.get(r["verdict"], ""),
+                       r["claim"]) for r in here("claims") if r.get("stakeholders")]
+            said.append(words)
             for r in here("claims"):
                 cell("claim", r["claim"], r["unit"], at, {
                     "value": _clean(r["value"]), "verdict": r["verdict"], "words": r["words"], "asserts": r["asserts"],
@@ -473,7 +549,7 @@ def compared(root, case_id, runs=None):
     found = sorted((rows[k] for k in order), key=lambda r: rank.get(r["kind"], 9))
     for r in found:
         r["cells"] = [r["cells"].get(at) for at in range(len(columns))]
-    return {"columns": columns, "rows": found, "runs": [{"name": r["name"], "model": Path(r.get("model") or "").stem,
+    return {"columns": columns, "rows": found, "accepted": accepted(columns, said), "runs": [{"name": r["name"], "model": Path(r.get("model") or "").stem,
                                                            "when": r.get("when", ""), "kind": r.get("kind", "")} for r in listed]}
 
 

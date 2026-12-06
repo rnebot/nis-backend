@@ -451,6 +451,24 @@ unexplained. (The check first found a whole made of the parts known before one o
 itself to come from its own parts, had been worked out; the solver now makes such sums from the
 bottom up.)
 
+## Who accepts which way; local indicators and matrices
+
+Stakeholders frame indicators with traffic lights: a benchmark belongs to its stakeholders, and
+its colour for a value is their word on it. `saved.accepted` (part of what the comparison of runs
+gives) says, for each stakeholder and each way compared, whether they accept it (green), tolerate
+it (amber) or reject it (red, or a claim of theirs that does not hold), and whether a way is
+acceptable to all. Nothing is weighed or added up. When no way is acceptable to all, it says who
+stands in the way of whom. Every judgement is kept with a run as the dataset "judgements".
+
+A local indicator is worked out in every processor that has what it reads: its interfaces,
+other local indicators of the same processor, and what is said of it with `@key = value` when
+that is a number. A matrix has a row for each processor and a column for each thing named of
+it: a local indicator, something said of the processor (a number or words), or an interface.
+
+    indicator yield local = food / land [t/ha]
+    indicator yield_gap local = 5 - yield
+    matrix Farms of Region.* { yield, yield_gap, soil, land }
+
 ## Tables side by side, shapes, and a change of scale said once
 
 A query may put other tables beside its own, by a column that says which rows are of the same

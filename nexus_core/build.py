@@ -1890,6 +1890,11 @@ class Builder:
               dict(id="i", of="s", shape="s", relative="b", unit="s", text="s", line="i", file="s"))
         table("scenarios", self.scenarios, dict(scenario="s", parameter="s", expr="s", text="s"))
         table("cases", self.cases, dict(variation="s", at="i", case="s", parameter="s", expr="s", text="s"))
+        # What is said of a processor with @key = value: read by local indicators and matrices
+        attributes = [{"processor_id": proc_id, "key": m.key, "value": str(m.value)}
+                      for proc_id, obj in sorted(self.proc_obj.items()) if obj is not None
+                      for m in getattr(obj, "members", []) or [] if kind(m) == "Attribute"]
+        table("attributes", attributes, dict(processor_id="i", key="s", value="s"))
         table("processors", self.processors,
               dict(id="i", name="s", path="s", parent_id="i", archetype="b", boundary="b",
                    nature="b", system="s", side="s", level="s", function="s",

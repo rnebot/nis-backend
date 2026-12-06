@@ -2416,3 +2416,71 @@ boundary processor Abroad { system Spain
     # One system, or none named: one account, as before
     alone = build(model(tmp_path, "carrier Land [ha]\nprocessor Spain { fund land : Land\n    land = 100 }\n"))
     assert [r["system"] for r in solve(store.build_dir(alone["build_id"]), "base")["where"]] == [""]
+
+
+def test_who_accepts_which_way():
+    """Stakeholders frame indicators with traffic lights; nothing is weighed."""
+    from nexus_core import saved
+    columns = [{"model": "desalination"}, {"model": "wells"}, {"model": "saving"}]
+    said = [
+        [(["WaterBoard"], "red", "energy_per_m3"), (["Farmers"], "green", "aquifer_share"), (["Residents"], "green", "RightToWater")],
+        [(["WaterBoard"], "green", "energy_per_m3"), (["Farmers"], "red", "aquifer_share"), (["Residents"], "green", "RightToWater")],
+        [(["WaterBoard"], "green", "energy_per_m3"), (["Farmers"], "amber", "aquifer_share"), (["Residents"], "red", "RightToWater")],
+    ]
+    found = saved.accepted(columns, said)
+    who = {r["stakeholder"]: [c["verdict"] for c in r["cells"]] for r in found["stakeholders"]}
+    assert who == {"Farmers": ["accepts", "rejects", "tolerates"], "Residents": ["accepts", "accepts", "rejects"],
+                   "WaterBoard": ["rejects", "accepts", "accepts"]}
+    assert [o["verdict"] for o in found["overall"]] == ["rejected", "rejected", "rejected"]
+    assert found["overall"][0]["by"] == ["WaterBoard"]
+    # No way is accepted by all, and no two of them have a way in common that the third also takes;
+    # pairs that share a way do not clash
+    assert [c["why"] for c in found["clashes"]] == ["any two of them have a way in common, but no way suits them all"]
+    # Take the saving way out: the farmers and the water board have no way in common
+    two = saved.accepted(columns[:2], said[:2])
+    assert [c["between"] for c in two["clashes"]] == [["Farmers", "WaterBoard"]]
+    assert two["clashes"][0]["over"] == ["aquifer_share", "energy_per_m3"]
+    # A way nobody rejects
+    said[2][2] = (["Residents"], "green", "RightToWater")
+    assert [o["verdict"] for o in saved.accepted(columns, said)["overall"]] == ["rejected", "rejected", "tolerated"]
+
+
+def test_a_matrix_of_local_indicators_and_of_what_is_said_of_processors(tmp_path):
+    """A local indicator may read another; a matrix column may be something said of the processor."""
+    path = model(tmp_path, """
+carrier Land [ha]
+carrier Food [t]
+processor Region {
+    processor Upper {
+        @soil = "good"
+        @altitude = 800
+        fund land : Land
+        flow out food : Food
+        land = 10
+        food = 40 }
+    processor Lower {
+        @soil = "poor"
+        @altitude = 100
+        fund land : Land
+        flow out food : Food
+        land = 20
+        food = 30 }
+}
+indicator yield local = food / land [t/ha]
+indicator yield_gap local = 5 - yield
+indicator per_metre local = yield / altitude
+matrix Farms of Region.* { yield, yield_gap, per_metre, soil, altitude, land }
+""")
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    solve(directory, "base")
+    import json
+    matrix = json.loads((directory / "results" / "base.matrices.json").read_text())[0]
+    assert matrix["columns"] == ["yield", "yield_gap", "per_metre", "soil", "altitude", "land"]
+    rows = {r["processor"]: r["values"] for r in matrix["rows"]}
+    assert rows["Region.Upper"] == [4.0, 1.0, 0.005, "good", 800.0, 10.0]
+    assert rows["Region.Lower"] == [1.5, 3.5, 0.015, "poor", 100.0, 20.0]
+    from nexus_core import sheets
+    kinds = [s["kind"] for s in sheets.SHEETS]
+    assert kinds.index("matrices") == kinds.index("indicators") + 1
