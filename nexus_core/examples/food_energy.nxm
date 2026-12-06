@@ -1,0 +1,43 @@
+// Carriers of several kinds, parts with a weight, and an exchange that changes carrier.
+//
+// Food is vegetables and meat: an interface of Food is the sum of those of its kinds in
+// the same processor. Vegetables leave the farm in kg and reach the diet as energy, in MJ:
+// "by" says how much arrives for each unit that leaves, and "back" accounts in the farm
+// what it delivered, in the terms of who received it.
+
+carrier Food [kg]
+carrier Vegetables in Food [kg]
+carrier Meat in Food [kg]
+carrier Energy [MJ]
+
+parameter mj_per_kg : number = 3 "Energy of a kilogram of vegetables"
+parameter farm_in_region : number in [0, 1] = 0.5 "Share of the farm that lies in the region"
+
+processor Farm {
+    flow out vegetables : Vegetables [kg]
+    flow out meat       : Meat [kg]
+    flow out food       : Food [kg]
+    flow out delivered  : Energy [MJ]
+
+    vegetables = 100
+    meat = 20
+}
+
+processor Garden {
+    flow out vegetables : Vegetables [kg]
+    vegetables = 10
+}
+
+processor Diet {
+    flow in energy : Energy [MJ]
+}
+
+// The region adds up its parts. Half of the farm lies in it; the garden has no interface
+// called "food", so its vegetables, a kind of food, are what it adds.
+processor Region {
+    flow out food : Food [kg]
+}
+part Farm of Region weight farm_in_region
+part Garden of Region
+
+exchange Farm.vegetables -> Diet.energy share 0.5 by mj_per_kg back Farm.delivered

@@ -1,0 +1,12 @@
+textX>=4.4
+pyarrow>=26
+duckdb
+numpy
+scipy
+pint
+openpyxl
+fastapi
+uvicorn[standard]
+# tests
+pytest
+httpx

@@ -1,0 +1,681 @@
+/*
+  nexus_core.tx - textX grammar for the revised modelling language core.
+
+  A model is a set of order-independent statements. Each statement declares
+  one entity or one relation of the core draft.
+
+  Mapping from the nis-backend spreadsheet commands:
+
+    Metadata                         -> model header and @attributes
+    RefBibliographic, RefProvenance,
+    RefGeographic                    -> reference
+    DatasetDef, DatasetQry           -> source
+    Parameters                       -> parameter
+    ProblemStatement                 -> scenario, solving
+    Hierarchies                      -> taxonomy
+    HierarchiesMapping               -> reclassify
+    InterfaceTypes                   -> facet, carrier
+    BareProcessors                   -> processor (nesting = part-of), part, hierarchy
+    Interfaces (and quantities)      -> interface lines and quantity lines in a processor
+    Relationships                    -> exchange, scale, part, remainder
+    ProcessorScalings                -> instance
+    (processors and quantities
+     listed row by row in a sheet)   -> population, feed
+    ScaleChangeMap                   -> reprojector, read
+    ScalarIndicators,
+    ScalarBenchmarks                 -> indicator, benchmark
+    MatrixIndicators                 -> matrix
+    ImportCommands                   -> import
+
+  New in the revised core: frame, reprojector properties, read, maintain,
+  allocation, observe (as a constraint), remainder, boundary processors,
+  request.
+
+  Expressions follow the nis-backend field parsers (arithmetic, comparison,
+  AND / OR / NOT, function calls with named arguments, dotted names,
+  conditions lists, #code# references), written here as textX rules.
+  Two differences: floor division is a function, because a double slash
+  starts a comment, and bracketed [references] are gone, because brackets
+  hold units.
+
+  Load with autokwd=True so keywords match whole words only. textX keeps
+  the attribute name "parent" for containment, so no rule defines one.
+*/
+
+Model:
+    ('model' name=ID description=STRING? attributes*=Attribute)?
+    imports*=Import
+    statements*=Statement
+;
+
+Import: 'import' importURI=STRING;
+
+Statement:
+      Reference | Source | Query | Parameter | Scenario | Variation | Solving
+    | Taxonomy | Reclassification
+    | Facet | Carrier | Frame | Reprojector
+    | Hierarchy | Processor | Instance | Population | Feed | PartOf
+    | Exchange | Scale | Remainder
+    | Reading | Allocation | Observation
+    | Benchmark | Indicator | Matrix | Request | LimitOn
+    | Geolayer | Stakeholder | Measure | Claim | Selection
+;
+
+
+// ---------------------------------------------------------------------------
+// Metadata, sources, parameters, scenarios
+// ---------------------------------------------------------------------------
+
+// Free key = value pairs, as the "@attribute" columns of nis-backend.
+Attribute: '@' key=ID '=' value=Scalar;
+
+Reference:
+    'reference' name=ID kind=ReferenceKind? title=STRING?
+    ('{' attributes*=Attribute '}')?
+;
+ReferenceKind: 'bibliographic' | 'provenance' | 'geographic';
+
+// An external holder of data: a table, a dataset, a statistical or LCA database.
+Source:
+    'source' name=ID kind=SourceKind? location=STRING?
+    ('cite' cite=[Reference])?
+    ('{' attributes*=Attribute '}')?
+;
+SourceKind: 'table' | 'dataset' | 'database' | 'statistic';
+
+// A request for data, written once and used by name: the rows of a source
+// that pass a filter, and the columns wanted, maybe under other names.
+// It can be asked of another query. In the filter, a name is a column.
+//   query Large from FarmData where herd >= 200 columns farm, herd, land_ha as land order herd desc
+Query:
+    'query' name=ID 'from' source=[Tabular]
+    joins*=Join
+    (
+        ('where' filter=Expression)?
+        ('classify' groupings+=Grouping[','])?
+        ('sum' sums+=ColumnName[','])?
+        ('aggregate' aggregates+=Aggregate[','])?
+        ('columns' columns+=QueryColumn[','])?
+        ('order' orders+=QueryOrder[','])?
+    )#
+    description=STRING?
+;
+QueryColumn: column=ColumnName ('as' alias=ColumnName)?;
+// The rows of another table beside those of the first, where a column of each says they are of
+// the same thing. With nothing said only what is in both is kept; 'left' keeps every row of the
+// first table, 'right' every row of the other, 'full' all of both. A column both tables have
+// comes from the other one under its name and that of its table: herd_Survey.
+//   query Farms from Census left join Survey on farm = farm_code
+Join: kind=JoinKind? 'join' source=[Tabular] 'on' left=ColumnName ('=' right=ColumnName)?;
+JoinKind: 'inner' | 'left' | 'right' | 'full';
+// The rows that are alike in the columns kept become one, with what is asked of a column:
+// its sum, how many rows there are (count), how many have a value (available), its mean, its
+// least or its greatest. Each comes under the name given, or as count_herd.
+//   query BySize from Farms aggregate count(farm) as farms, mean(herd) columns size
+Aggregate: function=AggregateFunction '(' column=ColumnName ')' ('as' alias=ColumnName)?;
+AggregateFunction: 'sum' | 'count' | 'available' | 'mean' | 'min' | 'max';
+// The rows put in order by some of the columns the query gives; 'desc' for the largest first.
+QueryOrder: column=ColumnName direction=OrderDirection?;
+OrderDirection: 'desc' | 'asc';
+// The codes of a column replaced by those of a classification, and the rows added up:
+// by a taxonomy, the codes of one of its levels (1 is the top); by a reclassification,
+// the codes it maps to, each with its weight.
+Grouping: column=ColumnName 'by' classification=[Classification] ('level' level=INT)?;
+Classification: Taxonomy | Reclassification;
+ColumnName: STRING | ID;
+
+// What a population or a feed takes its rows from.
+Tabular: Source | Query;
+
+Parameter:
+    'parameter' name=ID (':' type=ParameterType)?
+    ('in' domain=Domain)?
+    ('=' value=Expression spread=Spread?)?
+    ('group' group=ID)?
+    description=STRING?
+;
+
+// How far the true value may be from the one written (the S of NUSAP). The amount is one
+// standard deviation of a normal, or half the width of a uniform or a triangular; with
+// [%] it is a share of the value, otherwise it is in the unit given, or in that of the value.
+Spread: 'spread' shape=SpreadShape? amount=Expression unit=Unit?;
+SpreadShape: 'normal' | 'uniform' | 'triangular';
+ParameterType: 'number' | 'code' | 'boolean' | 'string';
+Domain: interval=Interval | taxonomy=[Taxonomy];
+Interval: left=/[\[\(]/ low=SignedNumber ',' high=SignedNumber right=/[\]\)]/;
+
+Scenario:
+    'scenario' name=ID description=STRING? '{' settings*=Setting ('solving' '{' options=SolveOptions '}')? '}'
+;
+Setting: parameter=[Parameter] '=' value=Expression;
+
+// How the solver chooses when two values are given for one variable, or a part of a sum is
+// not known. It is of the analysis, so it is written in the model: once for all of it, and
+// in a scenario for what that scenario does otherwise. A run may still say otherwise.
+//   observers    the sources, the most trusted first
+//   rules        the ways a value is worked out, the first wins
+//   aggregation  a value given for a whole against the sum of its parts: 'upper' takes the
+//                one given, 'lower' the sum
+//   missing      a sum with parts not known: 'zero' makes it of those known, 'invalidate'
+//                leaves it undetermined
+Solving: 'solving' '{' options=SolveOptions '}';
+SolveOptions:
+    (
+        ('observers' observers+=[Source][','])?
+        ('rules' rules+=RuleName[','])?
+        ('aggregation' aggregation=AggregationChoice)?
+        ('missing' missing=MissingChoice)?
+    )#
+;
+RuleName: 'local' | 'scale' | 'part_sum' | 'carrier_sum' | 'back' | 'exchange' | 'reverse';
+AggregationChoice: 'upper' | 'lower';
+MissingChoice: 'zero' | 'invalidate';
+
+// Many cases of one model: each gives some parameters other values (a target production,
+// an input, a yield) and is solved like a scenario; the results are told case by case. The
+// cases are the rows of a table, named by its key column, or every combination of the
+// values written for each parameter.
+Variation:
+    'variation' name=ID description=STRING?
+    ( 'from' source=[Tabular] 'key' key=STRING '{' bindings+=CaseBinding '}'
+    | '{' axes+=Axis '}' )
+;
+CaseBinding: parameter=[Parameter] '=' 'column' column=STRING;
+Axis:
+    parameter=[Parameter]
+    ( 'in' values+=Expression[','] | 'from' low=Expression 'to' high=Expression 'step' step=Expression )
+;
+
+
+// ---------------------------------------------------------------------------
+// Classifications
+// ---------------------------------------------------------------------------
+
+Taxonomy:
+    'taxonomy' name=ID description=STRING? ('from' source=[Source])?
+    '{' codes*=Code '}'
+;
+// A hierarchical code list: a code holds those written inside it. 'weight' is what a
+// code adds to the one it is in, when not all of it (or in another unit).
+Code: name=CodeName label=STRING? ('weight' weight=SignedNumber)? ('{' children*=Code '}')?;
+
+// Weighted many-to-many mapping between two classifications. The codes are
+// plain names; a later pass checks them against the two classifications.
+Reclassification:
+    'reclassify' name=ID 'from' origin=ID 'to' destination=ID
+    ('source' source=[Source])?
+    '{' maps+=CodeMap '}'
+;
+CodeMap: origin=CodeName '->' destination=CodeName ('weight' weight=Expression)?;
+
+
+// ---------------------------------------------------------------------------
+// Carriers, facets, frames
+// ---------------------------------------------------------------------------
+
+// A measurable aspect shared by carriers: mass, protein, energy, embodied land, value.
+Facet:
+    'facet' name=ID unit=Unit kind=FacetKind? additivity=Additivity?
+    description=STRING?
+;
+FacetKind: 'intrinsic' | 'embodied' | 'valuation';
+Additivity: 'additive' | 'nonadditive';
+
+// A type of thing that can be held or moved. "in" gives type aggregation.
+Carrier:
+    'carrier' name=ID ('in' broader=[Carrier])? anchor=Unit? sphere=Sphere?
+    description=STRING?
+    ('{' ('facets' facets+=[Facet][','])? attributes*=Attribute '}')?
+;
+Sphere: 'biosphere' | 'technosphere';
+
+// The terms in which one end sees a quantity. The parts may come in any order.
+Frame:
+    'frame' name=ID description=STRING? '{'
+        (
+            ('classification' classification=[Taxonomy])?
+            ('facet' facet=[Facet])?
+            ('unit' unit=Unit)?
+            ('basis' basis=Basis ('per' per=Unit)?)?
+            ('reading' reading=GrossNet)?
+            ('time' time=TimeLabel)?
+        )#
+    '}'
+;
+Basis: 'extensive' | 'intensive';
+GrossNet: 'gross' | 'net';
+
+// An inline frame: a named frame, a facet, or a carrier seen through a facet.
+FrameSpec:
+      'frame' frame=[Frame]
+    | 'facet' facet=[Facet] unit=Unit?
+    | carrier=[Carrier] ('.' carrier_facet=[Facet])? unit=Unit?
+;
+
+
+// ---------------------------------------------------------------------------
+// Reprojectors
+// ---------------------------------------------------------------------------
+
+// A change of scale said once: what one unit of a carrier is in another (food to its
+// protein, a good to its price). An exchange between interfaces of the two carriers that
+// says no 'by' takes its factor; 'provider' and 'receiver' keep it to exchanges between
+// some processors, and the one said for the processors at hand wins over one said for all.
+//   reprojector SoyProtein intrinsic { from Soy [t] to Protein [kg] factor 360 }
+// Between facets or frames it is parsed and not used yet.
+Reprojector:
+    'reprojector' name=ID kind=ReprojectorKind description=STRING? '{'
+        (
+            ('from' origin=FrameSpec)
+            ('to' destination=FrameSpec)
+            ('factor' factor=Expression)?
+            ('table' table=[Source])?
+            ('mapping' mapping=[Reclassification])?
+            ('provider' provider=ProcessorSel)?
+            ('receiver' receiver=ProcessorSel)?
+            ('time' time=TimeLabel)?
+            ('properties' properties=ReprojectorProperties)?
+        )#
+    '}'
+;
+ReprojectorKind: 'intrinsic' | 'embodied' | 'valuation' | 'reclassification';
+ReprojectorProperties:
+    (locality=Locality conservation=Conservation
+     commutation=Commutation invertibility=Invertibility)#
+;
+Locality: 'local' | 'path-dependent';
+Conservation: 'not-conserved' | 'conserved';
+Commutation: 'non-commuting' | 'commutes';
+Invertibility: 'non-invertible' | 'invertible';
+
+
+// ---------------------------------------------------------------------------
+// Processors
+// ---------------------------------------------------------------------------
+
+Hierarchy: 'hierarchy' name=ID description=STRING?;
+
+// Nesting a processor inside another is part-of in the default hierarchy.
+//
+// A 'nature' processor is the nature of its system: where the account ends. It gives what is
+// asked of it and takes what it is given, without saying what it needs or does with it;
+// whether it is a source, a sink or both is in the interfaces the modeller writes in it.
+// Every system has one, written or not; one that is external ('boundary') like any other.
+Processor:
+    boundary?='boundary' nature?='nature' archetype?='archetype' 'processor' name=ID
+    ('like' like=[Processor|FQN])?
+    description=STRING?
+    '{' members*=ProcessorMember '}'
+;
+
+ProcessorMember:
+      Interface | Processor | Maintenance | DatasetBinding
+    | ProcessorProperty | Attribute | Quantity | Limit
+;
+
+ProcessorProperty:
+      KindProperty | ScopeProperty | SystemProperty | LevelProperty
+    | GroupProperty | FunctionsProperty | LocationProperty
+;
+KindProperty: 'kind' kind=ProcessorKind;
+ProcessorKind: 'functional' | 'structural' | 'notional';
+ScopeProperty: 'scope' scope=SubsystemType;
+SubsystemType: 'local' | 'environment' | 'externalenvironment' | 'external';
+SystemProperty: 'system' system=ID;
+LevelProperty: 'level' level=Level;
+GroupProperty: 'group' group=ID;
+FunctionsProperty: 'functions' functions+=Function[','];
+Function: name=ID;
+LocationProperty:
+    'location' (geo=[Reference] ('code' code=STRING)?
+               | lat=SignedNumber ',' lon=SignedNumber)
+;
+
+// Where a carrier meets a processor. A flow must state its direction.
+Interface:
+    (role='flow' direction=Direction | role=HeldRole direction=Direction?)
+    name=ID ':' carrier=[Carrier] unit=Unit?
+    ('as' frame=[Frame])?
+    open?='open'
+    description=STRING?
+;
+HeldRole: 'fund' | 'stock';
+Direction: 'in' | 'out';
+
+// A quantity stated at an interface, inside its processor.
+// "per" makes it intensive, relative to another interface of the processor.
+Quantity:
+    interface=[Interface] '=' value=Expression unit=Unit?
+    ('per' relative_to=[Interface])?
+    (
+        ('at' time=TimeLabel)?
+        ('from' source=[Source])?
+        (spread=Spread)?
+        ('assessment' assessment=STRING)?
+        ('pedigree' pedigree=STRING)?
+        ('note' note=STRING)?
+    )#
+;
+
+// What there is of a fund or a flow, or the least there must be. A limit is soft: a value
+// beyond it raises an alarm in the results, and everything is computed all the same, so
+// that what follows from going beyond it can be seen.
+Limit:
+    'limit' interface=[Interface] op=LimitOp value=Expression unit=Unit?
+    ('at' time=TimeLabel)? description=STRING?
+;
+// The same, written outside the processor.
+LimitOn:
+    'limit' interface=InterfaceRef op=LimitOp value=Expression unit=Unit?
+    ('at' time=TimeLabel)? description=STRING?
+;
+LimitOp: '<=' | '>=';
+
+// Fund maintenance: the flows that build and deplete a fund.
+Maintenance:
+    'maintain' fund=[Interface]
+    ('by' builds+=[Interface][','])?
+    ('less' depletes+=[Interface][','])?
+    ('lifetime' lifetime=Expression lifetime_unit=Unit?)?
+;
+
+// The dataset record behind a boundary processor.
+DatasetBinding:
+    'bound' 'to' source=[Source] ('record' record=STRING)?
+    ('via' mapping=[Reclassification])?
+;
+
+// Sizing: an archetype given a size. The new processor's interfaces are
+// written  Name::interface  because they exist only after instantiation.
+Instance:
+    'instance' name=ID 'of' archetype=[Processor|FQN]
+    'sized' 'by' sizing=InterfaceRef 'per' requested=ID
+    ('scale' scale=Expression)?
+    ('in' container=[Processor|FQN])?
+    ('mode' mode=ScalingMode)?
+    description=STRING?
+;
+ScalingMode: 'cloneandscale' | 'clonescaled' | 'clone' | 'scale';
+
+// A blueprint fed by a dataset: one processor of the archetype per row of
+// the table, named by the key column. Structure only; numbers come by "feed".
+Population:
+    'population' name=ID 'of' archetype=[Processor|FQN]
+    'from' source=[Tabular] 'key' key=STRING
+    ('in' container=[Processor|FQN])?
+    description=STRING?
+;
+
+// Data into a population: columns of a table become quantities at the
+// interfaces of its members, rows matched by the key column. A fed interface
+// keeps the "per" of the archetype's own quantity, if it has one.
+Feed:
+    'feed' target=[Population] 'from' source=[Tabular] 'key' key=STRING
+    ('at' time=TimeLabel)?
+    '{' bindings+=FeedBinding '}'
+;
+FeedBinding: interface=ID '=' 'column' column=STRING unit=Unit?;
+
+// What "Name::interface" may name: one sized instance or a whole population.
+Sized: Instance | Population;
+
+// Part-of in a named hierarchy, for processors that sit in more than one. Of a processor
+// written inside its whole, it says with 'weight' what it adds to it when not all of itself.
+PartOf:
+    'part' component=[Processor|FQN] 'of' whole=[Processor|FQN]
+    ('in' hierarchy=[Hierarchy])?
+    ('weight' weight=Expression)?
+    ('as' like=[Processor|FQN])?
+;
+
+
+// ---------------------------------------------------------------------------
+// Relations between interfaces
+// ---------------------------------------------------------------------------
+
+// One edge from an output to an input. Edges sharing a provider make a
+// split; edges sharing a receiver make a join. What the edge carries is said one way:
+// a share of the provider, a share ('origin') of the receiver, an amount, or the
+// rest of the provider after its other exchanges. With none, all of the provider.
+// 'by' is what the receiver gets for each unit carried, when the two ends are not of the
+// same carrier (vegetables in kg leave, energy in MJ arrives). 'back' names an interface of
+// the provider's processor that accounts what was delivered in the terms of the receiver.
+Exchange:
+    'exchange' provider=InterfaceRef '->' receiver=InterfaceRef
+    (
+        ('share' share=Expression)?
+        ('origin' origin_share=Expression)?
+        ('amount' amount=Expression amount_unit=Unit?)?
+        (rest?='rest')?
+        ('by' scale=Expression)?
+        ('back' back=InterfaceRef)?
+        ('at' time=TimeLabel)?
+    )#
+    ('{' attributes*=Attribute '}')?
+;
+
+// One interface sets the size of another, in the same or another processor.
+Scale:
+    'scale' origin=InterfaceRef '->' destination=InterfaceRef
+    'by' factor=Expression
+;
+
+// What is left of a split (unassigned, stock, loss) or of a join (open).
+Remainder:
+    'remainder' interface=InterfaceRef 'is' kind=RemainderKind
+;
+RemainderKind: 'unassigned' | 'stock' | 'loss' | 'open';
+
+// A reprojection applied for one receiving end.
+Reading:
+    'read' interface=InterfaceRef 'as' target=FrameSpec
+    'using' chain+=[Reprojector]['>']
+;
+
+// Allocation of a processor's inputs and funds among its outputs or
+// functions. A model may hold several; each analysis picks one.
+Allocation:
+    'allocation' name=ID 'of' processor=[Processor|FQN]
+    'by' (custom?='custom' | key=[Facet])
+    ('{' shares+=AllocationShare '}')?
+;
+AllocationShare: target=ID ('=' share=Expression)?;
+
+
+// ---------------------------------------------------------------------------
+// Observations
+// ---------------------------------------------------------------------------
+
+// A constraint on internal variables, kept in the source's own terms.
+// The scope is an expression over interfaces, so it can cover several.
+Observation:
+    'observe' (name=ID ':')? scope=ScopeExpr
+    ('=' value=Expression unit=Unit?)?
+    (
+        ('as' frame=FrameSpec)?
+        ('reading' reading=GrossNet)?
+        ('basis' basis=Basis)?
+        ('at' time=TimeLabel)?
+        ('from' source=[Source] ('column' column=STRING)?)?
+        ('uncertainty' uncertainty=STRING)?
+        ('using' chain+=[Reprojector]['>'])?
+    )#
+;
+ScopeExpr: first=ScopeTerm rest*=SignedScopeTerm;
+SignedScopeTerm: op=AddOp term=ScopeTerm;
+ScopeTerm: (coefficient=NUMBER '*')? interface=InterfaceRef;
+
+
+// ---------------------------------------------------------------------------
+// Analysis
+// ---------------------------------------------------------------------------
+
+Benchmark:
+    'benchmark' name=ID group=BenchmarkGroup?
+    ('stakeholders' stakeholders+=STRING[','])?
+    '{' ranges+=BenchmarkRange '}'
+;
+BenchmarkGroup: 'feasibility' | 'viability' | 'desirability';
+// A benchmark is a judgement from a point of view: 'stakeholders' says whose. A range may
+// carry the colour its category is shown in: green, amber, red (a traffic light), another
+// name, or a code as "#2e7d32".
+BenchmarkRange: range=Interval unit=Unit? category=ID label=STRING? ('color' color=Color)?;
+Color: ID | STRING;
+
+// A part of the model with a name: the processors some paths name, of them those of which a
+// condition holds, seen maybe as one carrier only. The condition is said of each processor:
+//   level, system, scope, kind, group, name, path, depth      what is stated of it
+//   has("land")          it has an interface of that name
+//   takes("Water"), gives("Water"), holds("Land")             of that carrier or a kind of it
+//   within("Region")     it is inside that processor
+//   attr("soil")         the value of its attribute @soil, "" when it has none
+//   selection Uplands "Farms above the road" of Region..* where level == "n-1" and holds("Land") and attr("soil") != "poor"
+// An indicator may then put an interface together over it: total("land", Uplands).
+Selection:
+    'selection' name=ID description=STRING? 'of' selectors+=Selector[',']
+    ('where' condition=Expression)?
+    ('carrier' carrier=[Carrier])?
+;
+
+// A performance number with a name agreed on, so that models of different make can be set
+// side by side: what the number is, said once where it is shared ('measure energy_used [MJ]
+// "Energy to deliver the water"'), and in each model how it is got from that model's own
+// processors ('measure energy_used = total("energy", "Plant.*")'). Indicators and claims read
+// measures by name, and so mean the same in every model that gives them.
+Measure: 'measure' name=ID ('=' formula=Expression)? unit=Unit? description=STRING?;
+
+// What someone says will hold: a narrative, a right, a law, the goal of a policy. It is said of
+// a measure or an indicator, and every run tells whether it holds.
+//   claim EnoughWater "Everyone has 100 litres a day" by Residents : water_per_person >= 100 [L]
+Claim:
+    'claim' name=ID words=STRING? ('by' stakeholders+=[Stakeholder][','])?
+    ':' subject=ID op=ClaimOp value=Expression unit=Unit? ('at' time=TimeLabel)?
+;
+ClaimOp: '<=' | '>=' | '==';
+
+// Who judges: a stakeholder named once, for benchmarks to say whose judgement they are.
+Stakeholder: 'stakeholder' name=ID description=STRING?;
+
+// The results on a map: the shapes of a geographic source (GeoJSON, GeoPackage), each with
+// the values of the processor its key names (by its name or its whole path; the members of a
+// population by theirs). 'of' keeps the processors a selector names; the columns are the
+// interfaces told, all of them when none is written.
+//   geolayer Regions "Water by region" from Shapes key "NUTS_ID" of Spain.* { water, land }
+Geolayer:
+    'geolayer' name=ID description=STRING? 'from' source=[Source] 'key' key=STRING
+    ('of' processors=Selector)?
+    ('{' columns+=ID[','] '}')?
+;
+
+// A number that tells something of the solved model. Written with interfaces named in full it
+// is one number; it may put together an interface over many processors:
+//   total("land", "Region.*")    average, least, greatest and count likewise
+// the first is the name of the interface (or of a carrier with _in or _out), the second the
+// processors, as a selector; without it, every processor that has the interface. A 'local' one is written with the names interfaces have in a processor
+// (and the name of a carrier with _in or _out, for what the processor takes or gives of it): it
+// is worked out in every processor that has them all, one number for each.
+Indicator:
+    'indicator' name=ID local?='local' '=' formula=Expression unit=Unit?
+    ('benchmarks' benchmarks+=[Benchmark][','])?
+    description=STRING?
+;
+
+// A table of the results: a row for each processor, a column for each interface or local
+// indicator named; with no columns, every interface the processors have. 'of' keeps the
+// processors a selector names. The scope says which part of each amount is told: all of it,
+// what sits inside the system, or what sits outside it.
+Matrix:
+    'matrix' name=ID description=STRING?
+    ('of' processors=Selector)?
+    ('scope' scope=MatrixScope)?
+    ('{' columns+=ID[','] '}')?
+;
+MatrixScope: 'total' | 'internal' | 'external';
+
+// An analysis stated by the frame it wants its results in.
+Request:
+    'request' name=ID kind=AnalysisKind 'frame' frame=[Frame]
+    (
+        ('for' scope=ProcessorSel)?
+        ('allocation' allocations+=[Allocation][','])?
+        ('scenario' scenarios+=[Scenario][','])?
+    )#
+;
+AnalysisKind: 'calculation' | 'structural' | 'sensitivity' | 'stress';
+
+
+// ---------------------------------------------------------------------------
+// References to interfaces and processors
+// ---------------------------------------------------------------------------
+
+InterfaceRef:
+      instance=[Sized|FQN] '::' interface=ID
+    | 'any' selector=Selector ':' interface=ID
+    | ref=[Interface|FQN]
+;
+ProcessorSel: 'any' selector=Selector | ref=[Processor|FQN];
+
+// nis-backend processor selectors: "." one level, ".." any depth, "*" any name.
+Selector: /(\.\.)?[A-Za-z_*][\w*]*(\.{1,2}[A-Za-z_*][\w*]*)*(\.\.)?/;
+
+
+// ---------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------
+
+Expression: OrExpr;
+OrExpr:      operands=AndExpr (ops=OrOp operands=AndExpr)*;
+AndExpr:     operands=NotExpr (ops=AndOp operands=NotExpr)*;
+NotExpr:     negated?=NotOp operand=Comparison;
+Comparison:  left=Sum (op=ComparisonOp right=Sum)?;
+Sum:         operands=Product (ops=AddOp operands=Product)*;
+Product:     operands=Unary (ops=MulOp operands=Unary)*;
+Unary:       sign=AddOp? operand=Power;
+Power:       base=Primary (PowOp exponent=Unary)?;
+
+Primary:
+      Conditions | Parenthesized | FunctionCall
+    | NumberLiteral | StringLiteral | BooleanLiteral
+    | CodeReference | NameReference
+;
+Parenthesized:  '(' inner=Expression ')';
+FunctionCall:   function=ID '(' arguments*=Argument[','] ')';
+Argument:       (name=ID /=(?!=)/)? value=Expression;
+Conditions:     '?' cases+=Case[','] '?';
+Case:           (condition=Expression '->')? value=Expression;
+NumberLiteral:  value=NUMBER;
+StringLiteral:  value=STRING;
+BooleanLiteral: value=BooleanWord;
+CodeReference:  '#' code=CodeName '#';
+NameReference:  name=FQN;
+
+OrOp:         /(?i)or\b/;
+AndOp:        /(?i)and\b/;
+NotOp:        /(?i)not\b/;
+ComparisonOp: '<=' | '>=' | '==' | '!=' | '<>' | '<' | '>';
+AddOp:        '+' | '-';
+MulOp:        '*' | '/' | '%';
+PowOp:        '**' | '^';
+BooleanWord:  /(?i)(true|false)\b/;
+
+
+// ---------------------------------------------------------------------------
+// Lexical rules
+// ---------------------------------------------------------------------------
+
+FQN: ID ('.' ID)*;
+CodeName: /[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*/;
+Scalar: STRING | SignedNumber | BooleanWord | FQN;
+// "inf" is for the end of a range that has none: [10, inf)
+SignedNumber: /[+-]?(\d+(\.\d+)?([eE][+-]?\d+)?|inf\b)/;
+
+// A unit in brackets, checked later by a units library: [kg], [MJ/kg], [head].
+Unit: /\[[^\]\r\n]*\]/;
+
+// A time label: a year, a year-month, a range with "..", or a free label.
+TimeLabel: /\d{4}(-\d{1,2})?(\.\.\d{4}(-\d{1,2})?)?/ | ID | STRING;
+
+// A level name with an optional offset, as in nis-backend: n, n+1, n-2.
+Level: /[A-Za-z_]\w*([+-]\d+)?/;
+
+Comment: /\/\/.*?$/ | /\/\*(.|\n)*?\*\//;

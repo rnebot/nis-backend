@@ -1,0 +1,13 @@
+// A model with no data yet: bring it from External datasets, then map it.
+
+model MilkBrowse "Cows' milk by country, data brought from the browser of datasets"
+
+carrier Milk [kt]
+
+archetype processor DairySector "Dairy farms of one country" {
+    flow out milk : Milk [kt]
+}
+
+processor Area "The countries together" {
+    flow out milk : Milk [kt]
+}

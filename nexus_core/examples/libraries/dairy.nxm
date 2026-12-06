@@ -1,0 +1,29 @@
+// A library: carriers and a farm profile that several models can import.
+// It holds no processor of any one model. All values are illustrative.
+
+parameter manure_per_head = 12.5 "Manure per head and year, in t"
+
+// --- Carriers ------------------------------------------------------------------
+
+carrier Cow    [head] technosphere
+carrier Land   [ha]   biosphere
+carrier Feed   [t]    technosphere
+carrier Soy   in Feed [t]
+carrier Maize in Feed [t]
+carrier Milk   [L]
+carrier Manure [t]
+carrier Energy [MJ]
+
+// --- The blueprint: one farm, per head -----------------------------------------
+
+archetype processor DairyFarmUnit "Profile of one dairy farm" {
+    fund herd : Cow [head]
+    fund land : Land [ha]
+    flow in  feed   : Feed [t]
+    flow out milk   : Milk [L]
+    flow out manure : Manure [t]
+
+    feed = 6.5 [t] per herd
+    milk = 7000 [L] per herd
+    manure = manure_per_head * herd
+}

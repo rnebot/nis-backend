@@ -1,0 +1,34 @@
+// One farm over three years: what holds in a year is written "at" that year,
+// and what holds always is written once. All values are illustrative.
+
+model DairyYears "A farm and its buyers over three years"
+
+source Census table "tables/farms.csv"
+
+carrier Cow [head] technosphere
+carrier Milk [L]
+
+parameter milk_per_head = 7000 "Milk per head and year, in L"
+
+processor Farm {
+    fund herd : Cow [head]
+    flow out milk : Milk [L]
+
+    herd = 100 at 2020 from Census
+    herd = 120 at 2021..2022 from Census
+    milk = milk_per_head * herd
+}
+
+processor Plant "Takes all the milk until the shop opens" {
+    flow in milk : Milk [L]
+}
+
+processor Shop "Opened in 2022" {
+    flow in milk : Milk [L]
+}
+
+exchange Farm.milk -> Plant.milk at 2020..2021
+exchange Farm.milk -> Plant.milk share 0.9 at 2022
+exchange Farm.milk -> Shop.milk share 0.1 at 2022
+
+indicator MilkPerHead = Plant.milk / Farm.herd [L/head]

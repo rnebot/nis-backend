@@ -1,0 +1,39 @@
+// What is known of an exchange is not always its share. Here the shop's sales are known
+// as an amount, by two observers who disagree, and the plant takes the rest. The solver
+// works the shares out backwards. All values are illustrative.
+
+model DairySales "A farm, a plant and a shop whose sales are known"
+
+source Census table "tables/farms.csv"
+source Ledger table "tables/farms.csv"
+source Survey table "tables/farms.csv"
+
+carrier Cow [head] technosphere
+carrier Milk [L]
+
+parameter milk_per_head = 7000 "Milk per head and year, in L"
+
+processor Farm {
+    fund herd : Cow [head]
+    flow out milk : Milk [L]
+
+    herd = 120 from Census
+    milk = milk_per_head * herd
+}
+
+processor Plant {
+    flow in milk : Milk [L]
+}
+
+processor Shop {
+    flow in milk : Milk [L]
+
+    milk = 84000 from Ledger
+    milk = 80000 from Survey
+}
+
+// All the milk of the shop comes from the farm: the amount is what the shop takes
+exchange Farm.milk -> Shop.milk origin 1
+exchange Farm.milk -> Plant.milk rest
+
+indicator ShopShare = Shop.milk / Farm.milk

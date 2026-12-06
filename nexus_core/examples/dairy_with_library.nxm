@@ -1,0 +1,94 @@
+// The dairy region again, with its carriers and its farm profile imported
+// from a library. The farms are not written here: a table lists
+// them and a second table carries their numbers. All values are illustrative.
+
+model DairyRegionFromLibrary "Dairy farms of a region, on a library of farm profiles"
+
+import "libraries/dairy.nxm"
+
+// --- Data gathering: where the tables are ------------------------------------
+
+source FarmList table "tables/farms.csv"
+source FarmData table "tables/farm_data_2020.csv"
+
+// A request for data, written once: the columns wanted, under the names used here.
+query Farms2020 from FarmData columns farm, herd, land_ha as land, milk_per_head as milk
+
+// --- Parameters and scenarios -------------------------------------------------
+
+parameter soy_share : number in [0, 1] = 0.3 "Share of feed that is imported soy"
+parameter manure_to_fields : number in [0, 1] = 0.6 "Share of manure spread on fields"
+parameter maize_yield = 9 "Maize per hectare, in t"
+parameter biogas_yield = 650 "Energy per tonne of manure, in MJ"
+
+scenario MoreSoy "Higher reliance on imported feed" {
+    soy_share = 0.5
+}
+
+scenario BiogasFirst "Most manure goes to the digester" {
+    manure_to_fields = 0.2
+}
+
+// Carriers and the blueprint of a farm come from the library.
+
+// --- The region ----------------------------------------------------------------
+
+processor Region "Sum of its farms and of its own crops" {
+    fund herd : Cow [head]
+    fund land : Land [ha]
+    flow in  feed   : Feed [t]
+    flow out milk   : Milk [L]
+    flow out manure : Manure [t]
+
+    processor OwnCrops "Maize grown for the farms" {
+        fund land : Land [ha]
+        flow out feed : Maize [t]
+        land = feed / maize_yield
+    }
+
+    processor Fields {
+        flow in manure : Manure [t]
+    }
+}
+
+processor Digester {
+    flow in  manure : Manure [t]
+    flow out biogas : Energy [GJ]
+    biogas = biogas_yield * manure [MJ]
+}
+
+processor DairyPlant {
+    flow in milk : Milk [m**3]
+}
+
+boundary processor SoyImports "Soy grown outside the region" {
+    flow out feed : Soy [t]
+}
+
+// --- Model construction from data: one farm per row ---------------------------
+
+population Farms of DairyFarmUnit from FarmList key "farm" in Region
+
+// --- Feeding data into the model ------------------------------------------------
+
+feed Farms from Farms2020 key "farm" at 2020 {
+    herd = column "herd"
+    land = column "land"
+    milk = column "milk"
+}
+
+// --- Exchanges -----------------------------------------------------------------
+
+exchange Farms::milk -> DairyPlant.milk
+exchange Farms::manure -> Region.Fields.manure share manure_to_fields
+exchange Farms::manure -> Digester.manure share 1 - manure_to_fields
+
+exchange Region.OwnCrops.feed -> Region.feed origin 1 - soy_share
+exchange SoyImports.feed -> Region.feed origin soy_share
+
+// --- Analysis ------------------------------------------------------------------
+
+indicator MilkPerCow = Region.milk / Region.herd [L/head] "Average yield of the region"
+indicator ImportedFeedShare = SoyImports.feed / Region.feed
+indicator CropLandShare = Region.OwnCrops.land / Region.land "Land under maize over all land"
+indicator BiogasPerCow = Digester.biogas / Region.herd [GJ/head]

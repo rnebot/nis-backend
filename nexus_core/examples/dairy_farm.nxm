@@ -1,0 +1,250 @@
+// The dairy farm from the core draft, written as statements.
+// All numbers are illustrative.
+
+model DairyExample "Dairy farm worked example"
+    @author = "draft"
+
+// --- Sources and references -------------------------------------------------
+
+reference FarmSurvey2020 bibliographic "Illustrative farm survey"
+reference FarmRegion geographic "Illustrative region"
+source FarmTables table "tables/farm_2020.csv" cite FarmSurvey2020
+source LcaDb database "lca://background"
+source NationalStats statistic "stats://agriculture"
+
+// --- Parameters and scenarios -----------------------------------------------
+
+parameter soy_share : number in [0, 1] = 0.3 "Share of feed that is imported soy"
+parameter manure_to_fields : number in [0, 1] = 0.6
+
+scenario MoreSoy "Higher reliance on imported feed" {
+    soy_share = 0.5
+}
+
+// --- Classifications ---------------------------------------------------------
+
+taxonomy Commodities "Provider's commodity codes" from NationalStats {
+    C0111 "Raw milk"
+    C0112 "Processed milk"
+}
+
+taxonomy FoodGroups "Receiver's food groups" {
+    dairy "Dairy products" {
+        milk_liquid
+        cheese
+    }
+    meat
+}
+
+reclassify CommodityToFood from Commodities to FoodGroups {
+    C0111 -> milk_liquid
+    C0112 -> cheese weight 0.1
+}
+
+// --- Facets and carriers ----------------------------------------------------
+
+facet mass     [kg]  intrinsic additive
+facet protein  [kg]  intrinsic additive
+facet energy   [MJ]  intrinsic additive
+facet nitrogen [kg]  intrinsic additive
+facet land     [ha]  embodied  additive "Land held at the origin"
+facet value    [EUR] valuation nonadditive
+
+carrier Cow       [head] technosphere
+carrier Land      [ha]   biosphere
+carrier HumanTime [h]    technosphere
+carrier Feed      [t]    technosphere { facets mass, protein, land }
+carrier Soy  in Feed [t] { facets mass, protein, land }
+carrier Maize in Feed [t] { facets mass, protein }
+carrier Milk      [L]    { facets protein, energy, value }
+carrier Manure    [t]    { facets mass, nitrogen, energy }
+
+// --- Frames -----------------------------------------------------------------
+
+frame ProteinNet {
+    facet protein
+    unit [kg]
+    basis extensive
+    reading net
+    time 2020
+}
+
+// --- Reprojectors -----------------------------------------------------------
+
+reprojector ManureN intrinsic "Nitrogen content of manure" {
+    from Manure [t]
+    to Manure.nitrogen [kg]
+    factor 5.0
+    properties local conserved commutes invertible
+}
+
+reprojector ManureEnergy intrinsic {
+    from Manure [t]
+    to Manure.energy [MJ]
+    factor biogas_yield * 21.6
+    receiver Digester
+    properties local not-conserved commutes non-invertible
+}
+
+reprojector MilkProtein intrinsic {
+    from Milk [L]
+    to Milk.protein [kg]
+    factor 0.033
+    properties conserved local invertible commutes
+}
+
+reprojector SoyLand embodied "Land behind imported soy" {
+    from Soy [t]
+    to Soy.land [ha]
+    table LcaDb
+    provider any ..SoyImports
+    properties path-dependent conserved non-commuting non-invertible
+}
+
+reprojector MilkAsFood reclassification "Commodity code to food group" {
+    from Milk
+    to Milk
+    mapping CommodityToFood
+    properties local conserved commutes non-invertible
+}
+
+// --- Processors -------------------------------------------------------------
+
+hierarchy Sectors "Economic sectors"
+
+archetype processor DairyCowUnit "Per head profile" {
+    kind structural
+    fund herd : Cow [head]
+    flow in feed : Feed [t]
+    flow out milk : Milk [L]
+    herd = 1
+    feed = 6.5 [t] per herd at 2020 from FarmTables
+    milk = 7000 [L] per herd at 2020 from FarmTables
+}
+
+processor Agriculture {
+    kind functional
+    scope local
+    level n
+
+    processor OwnCrops {
+        fund land : Land [ha]
+        flow out feed : Maize [t]
+        land = 40 [ha] at 2020
+    }
+
+    processor DairyFarm "Milk, animals and manure together" {
+        kind structural
+        functions milk_production, meat_production
+        level n-1
+        @region = "illustrative"
+        location FarmRegion code "R01"
+
+        fund herd   : Cow [head]
+        fund land   : Land [ha]
+        fund labour : HumanTime [h]
+        flow in  feed   : Feed [t]
+        flow in  calves : Cow [head]
+        flow in  water  : Feed [t] open
+        flow out milk   : Milk [L]
+        flow out culled : Cow [head]
+        flow out manure : Manure [t]
+        flow out paid   : Milk [L] as ProteinNet
+
+        herd = 120 [head] at 2020 from FarmTables spread 5 [%]
+        feed = 6.5 * herd [t] at 2020
+        manure = ? herd > 100 -> 1500, 900 ? [t] at 2020 note "illustrative"
+
+        maintain herd by calves less culled
+    }
+
+    processor Fields {
+        flow in manure : Manure [t]
+    }
+}
+
+processor Digester {
+    flow in manure : Manure [t]
+}
+
+processor DairyPlant {
+    flow in milk : Milk [L]
+}
+
+processor Slaughterhouse {
+    flow in animals : Cow [head]
+}
+
+boundary processor SoyImports "Soy grown outside the model" {
+    scope external
+    flow out feed : Soy [t]
+    bound to LcaDb record "soybean, at farm"
+}
+
+instance DairyExpansion of DairyCowUnit
+    sized by Agriculture.DairyFarm.herd per herd
+    scale 0.25
+    in Agriculture
+    mode cloneandscale
+
+part Digester of Agriculture in Sectors weight 1
+
+// --- Exchanges: a join on the feed, a split on the manure -------------------
+
+exchange Agriculture.OwnCrops.feed -> Agriculture.DairyFarm.feed origin 1 - soy_share
+exchange SoyImports.feed -> Agriculture.DairyFarm.feed origin soy_share
+
+exchange Agriculture.DairyFarm.manure -> Agriculture.Fields.manure share manure_to_fields
+exchange Agriculture.DairyFarm.manure -> Digester.manure share 1 - manure_to_fields
+
+exchange Agriculture.DairyFarm.milk -> DairyPlant.milk back Agriculture.DairyFarm.paid at 2020
+exchange Agriculture.DairyFarm.culled -> Slaughterhouse.animals
+exchange DairyExpansion::milk -> DairyPlant.milk
+
+scale Agriculture.DairyFarm.herd -> Agriculture.DairyFarm.labour by 45
+remainder Agriculture.DairyFarm.manure is unassigned
+
+// --- Readings: each receiver in its own terms -------------------------------
+
+read Agriculture.Fields.manure as Manure.nitrogen [kg] using ManureN
+read Digester.manure as Manure.energy [MJ] using ManureEnergy
+read DairyPlant.milk as frame ProteinNet using MilkProtein
+read Agriculture.DairyFarm.feed as facet land using SoyLand
+
+// --- Allocation: an analysis choice -----------------------------------------
+
+allocation ByValue of Agriculture.DairyFarm by value {
+    milk = 0.85
+    culled = 0.15
+}
+allocation ByProtein of Agriculture.DairyFarm by protein
+
+// --- Observations: constraints in the source's own terms --------------------
+
+observe Agriculture.DairyFarm.milk = 840000 [L] at 2020 from FarmTables
+
+observe MilkProteinSupply: DairyPlant.milk + DairyExpansion::milk
+    = 34.6 [t]
+    as facet protein [t]
+    reading net
+    at 2020
+    from NationalStats column "protein_supply"
+    using MilkProtein
+
+observe any Agriculture..* : feed from NationalStats column "feed_use" reading gross
+
+// --- Analysis ---------------------------------------------------------------
+
+benchmark ProteinAdequacy desirability {
+    [0, 30) [kg] low "Below requirement"
+    [30, 80] [kg] adequate
+}
+
+indicator MilkPerCow = Agriculture.DairyFarm.milk / Agriculture.DairyFarm.herd [L/head]
+    benchmarks ProteinAdequacy
+    "Illustrative ratio"
+
+request ProteinSecurity structural frame ProteinNet
+    for any Agriculture..*
+    allocation ByProtein
+    scenario MoreSoy
