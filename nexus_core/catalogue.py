@@ -140,6 +140,18 @@ def sdmx_structure(code, text, time="time", used=False):
     # Time is a dimension of the data too, under this name, with periods instead of listed codes
     dimensions.append({"name": time, "title": "Time", "codes": [], "free": True})
     found = {"code": code, "title": _name(flow) if flow is not None else "", "dimensions": dimensions}
+    # What each row carries beside its dimensions: the number (the measure), and what comes with
+    # it and is not picked (the attributes), under the names the fetched table gives them
+    renamed = {"OBS_STATUS": "flag", "OBS_FLAG": "flag"}
+
+    def told(component):
+        ref = component.find("s:ConceptIdentity/Ref", SDMX)
+        concept = concepts.get(ref.get("id")) if ref is not None else None
+        return _name(concept) if concept is not None else ""
+    measure = next(root.iter(f"{{{SDMX['s']}}}PrimaryMeasure"), None)
+    found["measures"] = [{"name": "value", "title": (told(measure) if measure is not None else "") or "Observation value"}]
+    found["attributes"] = [{"name": renamed.get(a.get("id"), a.get("id")), "title": told(a)}
+                           for l in root.iter(f"{{{SDMX['s']}}}AttributeList") for a in l.findall("s:Attribute", SDMX)]
     if values is not None:
         found["values"] = values
     return found
@@ -545,6 +557,15 @@ NOTES = {"comtrade": "Asked through the door that needs no key, which gives 500 
 
 # -- kept in the cache ----------------------------------------------------------------
 
+# What comes with each value at the providers that do not say it in the record of a dataset
+ATTRIBUTES = {
+    "faostat": [{"name": "flag", "title": "How the value was got"}, {"name": "unit", "title": "Unit of the value"}],
+    "comtrade": [{"name": "flag", "title": "Whether the weight is an estimate"}],
+    "ine": [{"name": "flag", "title": "Kind of datum"}],
+    "istac": [{"name": "flag", "title": "Status of the observation"}],
+}
+
+
 def provider(name):
     if name not in CATALOGUES:
         raise FetchError(f"No provider '{name}'; there are: {', '.join(sorted(CATALOGUES))}")
@@ -659,8 +680,13 @@ def structure(name, code, refresh=False):
     """The dimensions and codes of one dataset, with what the list of datasets says of it."""
     _, describe = provider(name)
     path = folder() / name / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', code)}.json"
-    if refresh or name in LOCAL or not path.exists():
+    kept = json.loads(path.read_text()) if path.exists() else None
+    # A record kept before measures and attributes were told is asked again, once
+    if refresh or name in LOCAL or kept is None or "measures" not in kept:
         found = describe(code)
+        # A provider that does not say: every row carries one number, called value in the table
+        found.setdefault("measures", [{"name": "value", "title": "The number each row carries"}])
+        found.setdefault("attributes", ATTRIBUTES.get(name, []))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(found))
     found = json.loads(path.read_text())
