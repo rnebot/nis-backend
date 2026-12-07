@@ -1034,13 +1034,47 @@ RESULT = pa.schema([
 SCOPES = ["total", "internal", "external"]
 
 
+def unmet(commitments, scenario, period, asked, leaf):
+    """What is asked of an exchange against what its ends can count on. "asked" is what each exchange
+    carries as solved, by its id, in the unit of the receiver. Nothing is held back: this tells what is
+    asked beyond the ceiling, under the floor, or of an exchange that is cut in this scenario."""
+    found = []
+    for c in commitments:
+        amounts = [asked[int(i)] for i in c["exchanges"].split(", ") if i and int(i) in asked]
+        amounts = [a for a in amounts if a == a]
+        if not amounts:
+            continue
+        amount = float(sum(amounts))
+        ends = {}
+        for end in ("least", "most"):
+            with np.errstate(all="ignore"):
+                try:
+                    ends[end] = float(ex.evaluate(json.loads(c[end]), leaf)) * c["factor"] if c[end] else None
+                except (ValueError, TypeError, ZeroDivisionError):
+                    ends[end] = None
+            if ends[end] is not None and not np.isfinite(ends[end]):
+                ends[end] = None
+        cut = scenario in c["cuts"].split(", ")
+        most = 0.0 if cut else ends["most"]
+        short = amount - most if most is not None and amount > most + TOLERANCE * max(1.0, abs(most)) else 0.0
+        idle = ends["least"] - amount if not cut and ends["least"] is not None and \
+            amount < ends["least"] - TOLERANCE * max(1.0, abs(ends["least"])) else 0.0
+        if short or idle:
+            found.append({"period": period, "exchange": c["exchange"], "asked": amount, "least": None if cut else ends["least"],
+                          "most": most, "unit": c["unit"], "short": short, "idle": idle, "cut": cut,
+                          "share": short / amount if amount else None, "note": c["note"], "text": c["text"],
+                          "line": c["line"], "file": c["file"]})
+    return found
+
+
 def _in_words(directory):
     """What the model says that no number carries: its framing, the stakeholders not heard, the objections."""
     def rows(name):
         table = store.read_table(directory, name)
         return store.rows(table) if table is not None else []
     return {"framing": [{"question": f["question"], "by": f["author"], "for": f["stakeholders"],
-                         "left_out": json.loads(f["left_out"] or "[]"), "file": f["file"], "line": f["line"]}
+                         "left_out": json.loads(f["left_out"] or "[]"), "after": f.get("after") or "",
+                         "after_why": f.get("after_why") or "", "file": f["file"], "line": f["line"]}
                         for f in rows("framing")],
             "absent": [{"stakeholder": s["name"], "description": s["description"], "why": s.get("why") or ""}
                        for s in rows("stakeholders") if s.get("absent")],
@@ -1280,6 +1314,9 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
     for r in store.rows(store.read_table(directory, "benchmarks")):
         benchmarks[r["benchmark"]].append(r)
     limit_rows = store.rows(store.read_table(directory, "limits"))
+    stated_commitments = store.read_table(directory, "commitments")
+    commitment_rows = store.rows(stated_commitments) if stated_commitments is not None else []
+    not_met = []
     stated_validity = store.read_table(directory, "validity")
     validity_rows = store.rows(stated_validity) if stated_validity is not None else []
     outside, in_scope = [], 0
@@ -1346,8 +1383,12 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
                                    # How far the value is from where the claim turns, as a share of the value
                                    "change": (target - value) / abs(value)
                                    if np.isfinite(value) and np.isfinite(target) and value else None})
-                for key, values in problem.exchanges(exchange_rows).items():
+                told = problem.exchanges(exchange_rows)
+                for key, values in told.items():
                     carried[key] += values
+                if commitment_rows:
+                    not_met += unmet(commitment_rows, scenario, period,
+                                     dict(zip(told.get("exchange", []), told.get("amount", []))), indicator_leaf)
                 carried["period"] += [at] * (len(carried["exchange"]) - len(carried["period"]))
                 # One row per variable, a chunk at a time, then one per value that was dismissed
                 for lo in range(0, problem.n_vars, problem.chunk):
@@ -1437,6 +1478,10 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
         "scope": {"stated": len(validity_rows), "checked": int(in_scope), "outside": len(outside),
                   "places": sorted({(r["where"], r["place"]) for r in validity_rows if r["kind"] == "place"})},
         "outside_scope": outside,
+        # What the ends of exchanges can count on, and what this run asks beyond it
+        "commitments": {"stated": len(commitment_rows), "not_met": len(not_met),
+                        "cut": sorted(c["exchange"] for c in commitment_rows if scenario in c["cuts"].split(", "))},
+        "unmet": not_met,
         # What the samples say: none asked, or the model writes no spread, when "taken" is 0
         "samples": {"asked": int(samples), "taken": int(samples) if drawn else 0, "seed": int(seed),
                     "spreads": drawn["spreads"] if drawn else len(store.rows(store.read_table(directory, "spreads"))),

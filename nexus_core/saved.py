@@ -190,7 +190,7 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     said = said_by(directory)
     values, carried, indicators, local, matrices = [], [], [], [], {}
     judgements = []
-    claimed, beyond, outside = [], [], []
+    claimed, beyond, outside, unmet = [], [], [], []
     exchanges = {e["id"]: e for e in store.rows(store.read_table(directory, "exchanges"))}
     for scenario, summary in zip(names, summaries):
         con.register("r", store.read_table(directory / "results", scenario))
@@ -225,6 +225,11 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
             beyond.append({"scenario": scenario, "period": a.get("period", ""), "interface": a.get("interface", ""),
                            "op": a.get("op", ""), "limit": _number(a.get("limit")), "value": _number(a.get("value")),
                            "description": a.get("description", "")})
+        for a in summary.get("unmet", []):
+            unmet.append({"scenario": scenario, "period": a.get("period", ""), "exchange": a.get("exchange", ""),
+                          "asked": _number(a.get("asked")), "least": _number(a.get("least")), "most": _number(a.get("most")),
+                          "unit": a.get("unit", ""), "short by": _number(a.get("short")), "under by": _number(a.get("idle")),
+                          "cut": "yes" if a.get("cut") else "", "note": a.get("note", "")})
         for a in summary.get("outside_scope", []):
             outside.append({"scenario": scenario, "period": a.get("period", ""), "what": a.get("where", ""),
                             "interface": a.get("interface", ""), "value": _number(a.get("value")),
@@ -340,9 +345,11 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     write(folder, "claims", claimed)
     write(folder, "limits gone beyond", beyond)
     write(folder, "outside scope", outside)
+    write(folder, "commitments not met", unmet)
     # What is said in words is the same in every scenario: kept once
     words = summaries[0] if summaries else {}
     write(folder, "framing", [{"question": f["question"], "by": f["by"], "for": f["for"],
+                               "after": f.get("after", ""), "why it was written again": f.get("after_why", ""),
                                "left out": "; ".join(x["what"] + (f" ({x['why']})" if x["why"] else "") for x in f["left_out"]),
                                "file": f["file"]} for f in words.get("framing", [])])
     write(folder, "not heard", [{"stakeholder": s["stakeholder"], "who": s["description"], "why": s["why"]}
@@ -570,7 +577,7 @@ def compared(root, case_id, runs=None):
     for run in chosen:
         told = {"claims": table(run, "claims"), "indicators": table(run, "indicators"),
                 "beyond": table(run, "limits gone beyond"), "judgements": table(run, "judgements"),
-                "outside": table(run, "outside scope")}
+                "outside": table(run, "outside scope"), "unmet": table(run, "commitments not met")}
         unheard = {r["stakeholder"]: r.get("why") or "" for r in table(run, "not heard")}
         against = [(_names(r["stakeholders"]), "red", "objection: " + r["words"]) for r in table(run, "objections")]
         framed = table(run, "framing")
@@ -601,10 +608,14 @@ def compared(root, case_id, runs=None):
                     "stakeholders": r.get("stakeholders") or "", "description": r.get("description") or ""})
             cell("limits", "Limits gone beyond", "", at, {"value": len(here("beyond")),
                                                            "which": "; ".join(r["interface"] for r in here("beyond"))[:300]})
+            if told["unmet"]:
+                cell("commitments", "Commitments not met", "", at, {"value": len(here("unmet")), "which": "; ".join(
+                    f"{r['exchange']} short by {r['short by']:g} {r['unit']}" if r.get("short by") else
+                    f"{r['exchange']} under by {r['under by']:g} {r['unit']}" for r in here("unmet"))[:300]})
             if told["outside"]:
                 cell("scope", "Outside scope", "", at, {"value": len(here("outside")), "which": "; ".join(
                     f"{r['what']} {r['interface']}".strip() for r in here("outside"))[:300]})
-    rank = {"claim": 0, "measure": 1, "indicator": 2, "limits": 3, "scope": 4}
+    rank = {"claim": 0, "measure": 1, "indicator": 2, "limits": 3, "commitments": 4, "scope": 5}
     found = sorted((rows[k] for k in order), key=lambda r: rank.get(r["kind"], 9))
     for r in found:
         r["cells"] = [r["cells"].get(at) for at in range(len(columns))]

@@ -59,7 +59,7 @@ Statement:
     | Reading | Allocation | Observation
     | Benchmark | Indicator | Matrix | Request | LimitOn
     | Geolayer | Stakeholder | Measure | Claim | Selection | ValidFor
-    | Objection | Framing
+    | Objection | Framing | Commitment
 ;
 
 
@@ -473,6 +473,21 @@ Exchange:
     ('{' attributes*=Attribute '}')?
 ;
 
+// What the two ends of an exchange can count on. An exchange between two parties is a promise,
+// not a law of nature: it may have a floor (what is taken or paid for all the same), a ceiling
+// (what the provider can be asked for), and it may be cut in some scenarios. With neither, the
+// provider follows demand. The same number as 'least' and 'most' is a fixed delivery.
+// Like a limit it is soft: all is computed as if the exchange carried what is asked of it, and
+// the results tell what is asked beyond the ceiling, under the floor, or of an exchange that is
+// cut. What the rest of the system then does is not worked out.
+//   commitment Grid.energy -> Plant.energy most 400000 [MJ] cut in NoCable "The cable contract"
+Commitment:
+    'commitment' provider=InterfaceRef '->' receiver=InterfaceRef
+    ('least' least=Expression)? ('most' most=Expression)? unit=Unit?
+    ('cut' 'in' cuts+=[Scenario][','])?
+    note=STRING?
+;
+
 // One interface sets the size of another, in the same or another processor.
 Scale:
     'scale' origin=InterfaceRef '->' destination=InterfaceRef
@@ -597,10 +612,14 @@ Objection:
 
 // How the model was framed: the question it was made to answer, who made it, for whom, and what
 // was left out on purpose. A model answers within its framing; said once in each file.
+// 'after' says which model this one came from and why it was written again: models are stepping
+// stones, and the path between them is part of what was learnt.
 //   framing "Can the town keep within what the aquifer gives?" by "Water board staff"
-//       for WaterBoard, Residents leaves out "Tourism" because "No data", "Leaks"
+//       for WaterBoard, Residents after "wells.nxm" because "Reuse was missing as a category"
+//       leaves out "Tourism" because "No data", "Leaks"
 Framing:
     'framing' question=STRING ('by' author=STRING)? ('for' stakeholders+=[Stakeholder][','])?
+    ('after' after=STRING ('because' after_why=STRING)?)?
     ('leaves' 'out' left_out+=LeftOut[','])?
 ;
 LeftOut: what=STRING ('because' why=STRING)?;

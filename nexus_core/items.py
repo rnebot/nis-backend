@@ -32,6 +32,7 @@ KINDS = [
     ("stakeholders", "Stakeholders", "Who judges: benchmarks say whose judgement they are"),
     ("objections", "Objections", "What a stakeholder says against, in words"),
     ("framing", "Framing", "The question the model answers, by whom, for whom, what was left out"),
+    ("commitments", "Commitments", "What the ends of an exchange can count on: a floor, a ceiling, where it is cut"),
     ("geolayers", "Maps", "The results on the shapes of a geographic source"),
     ("matrices", "Matrices", "Tables of the results: a row for each processor, a column for each interface or indicator"),
 ]
@@ -122,8 +123,11 @@ def listing(directory):
     found["objections"] = (["name", "stakeholders", "to", "words", "said in"], [
         {"name": r["name"], "stakeholders": r["stakeholders"], "to": r["subject"] or "the model", "words": r["words"],
          "said in": r["origin"], "line": r["line"], "file": r["file"]} for r in rows("objections")])
-    found["framing"] = (["name", "by", "for", "left out"], [
-        {"name": r["question"], "by": r["author"], "for": r["stakeholders"],
+    found["commitments"] = (["name", "says", "cut in", "note"], [
+        {"name": r["exchange"], "says": r["text"], "cut in": r["cuts"], "note": r["note"], "line": r["line"],
+         "file": r["file"]} for r in rows("commitments")])
+    found["framing"] = (["name", "by", "for", "after", "left out"], [
+        {"name": r["question"], "by": r["author"], "for": r["stakeholders"], "after": r.get("after") or "",
          "left out": "; ".join(x["what"] for x in json.loads(r["left_out"] or "[]")),
          "line": r["line"], "file": r["file"]} for r in rows("framing")])
     found["geolayers"] = (["name", "source", "key", "processors", "columns", "description"], [

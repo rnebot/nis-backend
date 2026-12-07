@@ -770,7 +770,8 @@ objection NoPlant by Board to effort "Not this way" from "Assembly"
 """
     read = sheets.read(text)
     assert read["framing"] == [{"question": "Can the town have its water?", "author": "Water board staff",
-                                "stakeholders": "Board", "left_out": "Tourism (No data); Leaks"}]
+                                "stakeholders": "Board", "left_out": "Tourism (No data); Leaks", "after": "",
+                                "after_why": ""}]
     assert read["stakeholders"][1] == {"name": "Fishers", "description": "", "absent": "yes", "why": "Not invited"}
     assert (read["benchmarks"][0]["because"], read["benchmarks"][0]["origin"], read["benchmarks"][1]["because"]) == (
         "Above 5 the tariff rises", "Board meeting", "")
@@ -797,3 +798,28 @@ def test_a_judgement_close_to_its_threshold_is_told_so():
     found = saved.accepted([{}], [[(["Board"], "red", "effort", "Medium if 4% lower"), (["Board"], "green", "Cheap", "")]])
     cell = found["stakeholders"][0]["cells"][0]
     assert cell["verdict"] == "rejects" and cell["near"] == ["effort: Medium if 4% lower"]
+
+
+def test_sheets_of_commitments_and_of_where_a_model_comes_from():
+    from nexus_core import sheets
+    text = """framing "What for?" after "wells.nxm" because "Reuse was missing" leaves out "Trade"
+carrier Energy [MJ]
+parameter contract = 400
+processor Grid { flow out energy : Energy }
+processor Plant { flow in energy : Energy }
+exchange Grid.energy -> Plant.energy origin 1
+scenario NoCable { contract = 0 }
+commitment Grid.energy -> Plant.energy least 10 most contract [GJ] cut in NoCable "The cable contract"
+"""
+    read = sheets.read(text)
+    assert (read["framing"][0]["after"], read["framing"][0]["after_why"]) == ("wells.nxm", "Reuse was missing")
+    assert read["commitments"] == [{"provider": "Grid.energy", "receiver": "Plant.energy", "least": "10", "most": "contract",
+                                    "unit": "GJ", "cuts": "NoCable", "note": "The cable contract"}]
+    for kind in ("framing", "commitments", "exchanges"):
+        assert sheets.check(text, None, kind, read[kind]) == [], kind
+        assert sheets.write(text, None, kind, read[kind]) == text, kind
+    bare = text.rsplit("commitment", 1)[0]
+    assert sheets.write(bare, None, "commitments", [{"provider": "Grid.energy", "receiver": "Plant.energy", "most": "5"}]) \
+        == bare + "\ncommitment Grid.energy -> Plant.energy most 5\n"
+    wrong = sheets.check(text, None, "commitments", [{"provider": "Grid.energy", "receiver": "Town.x", "cuts": "Never"}])
+    assert [w["column"] for w in wrong] == ["receiver", "cuts"]

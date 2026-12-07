@@ -121,13 +121,30 @@ with the results:
     objection NoPlant by Residents to Plant "It would stand next to the school" from "Assembly of May"
 
 `framing` says, once in each file, the question the model was made to answer, who made it, for
-whom and what was left out on purpose. `because` and `from` on a benchmark or a claim say why
+whom and what was left out on purpose; with `after "wells.nxm" because "Reuse was missing"` it
+also says which model it was written from and why, so that the path of models is kept. `because` and `from` on a benchmark or a claim say why
 the threshold is where it is and where that was said; they travel with every judgement. A
 stakeholder who is `absent` has a stake and was not heard: where "who accepts which way" is told
 they have a row of their own that says so, and a way all others accept is still marked "not
 heard" for them. An `objection` is said in words, of the model or of something in it, and needs
 no number: who objects to a way does not accept it. Kept runs have the datasets "framing",
 "not heard" and "objections", and "judgements" and "claims" gain "because" and "said in".
+
+## What an exchange can be counted on for
+
+An exchange between two parties is a promise, not a law of nature. A `commitment` says what its
+ends can count on: a floor (taken or paid for all the same), a ceiling (what the provider can be
+asked for), and the scenarios in which it is cut. With neither it follows demand; the same
+number for both is a fixed delivery.
+
+    commitment Grid.energy -> Plant.energy most 400000 [MJ] cut in NoCable "The cable contract"
+    commitment Plant.water -> Town.water least 50000 "The town pays for this much"
+
+Like a limit it is soft. Everything is computed as if each exchange carried what is asked of it,
+and the summary tells, as `unmet` (dataset "commitments not met" of a kept run), what is asked
+beyond the ceiling ("short"), under the floor ("idle"), or of an exchange cut in that scenario.
+What the rest of the system would then do is not worked out: this says what fails first, not
+what follows.
 
 ## What a judgement rests on
 

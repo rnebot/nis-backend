@@ -114,7 +114,20 @@ SHEETS += [
          {"name": "question", "title": "The question", "help": "What the model was made to answer"},
          {"name": "author", "title": "Framed by", "help": "Who made the model"},
          {"name": "stakeholders", "title": "For whom", "help": "Stakeholders of the model, with commas"},
-         {"name": "left_out", "title": "Left out", "help": "What was left out on purpose, with ; between them; each may say why in brackets: Tourism (no data); Leaks"}]},
+         {"name": "left_out", "title": "Left out", "help": "What was left out on purpose, with ; between them; each may say why in brackets: Tourism (no data); Leaks"},
+         {"name": "after", "title": "Comes after", "help": "The model this one was written from: its file, as wells.nxm"},
+         {"name": "after_why", "title": "Why written again", "help": "What the earlier model lacked or got wrong"}]},
+    {"kind": "commitments", "title": "Commitments", "statement": "Commitment",
+     "description": "What the two ends of an exchange can count on: a floor, a ceiling, the scenarios it is cut in. "
+                    "Nothing is held back: the results tell what is asked beyond it.",
+     "columns": [
+         {"name": "provider", "title": "From", "help": "The interface that gives, as the exchange writes it: Grid.energy"},
+         {"name": "receiver", "title": "To", "help": "The interface that takes: Plant.energy"},
+         {"name": "least", "title": "At least", "help": "What is taken or paid for all the same: a number or an expression of parameters"},
+         {"name": "most", "title": "At most", "help": "What the provider can be asked for. The same as At least is a fixed delivery; both empty, it follows demand"},
+         {"name": "unit", "title": "Unit", "help": "Of both numbers, when not that of the receiver"},
+         {"name": "cuts", "title": "Cut in", "help": "Scenarios in which the exchange is cut, with commas"},
+         {"name": "note", "title": "Note", "help": "What the commitment is: a contract, a quota, a treaty"}]},
     {"kind": "sources", "title": "Sources", "statement": "Source",
      "description": "Where the numbers come from: a table of the case study, a dataset of a statistical office, a database.",
      "columns": [
@@ -317,7 +330,13 @@ def _rows(doc, kind):
         for f in _own(doc, "Framing"):
             rows.append((f, {"question": f.question, "author": f.author or "",
                              "stakeholders": ", ".join(s.name for s in f.stakeholders),
-                             "left_out": "; ".join(x.what + (f" ({x.why})" if x.why else "") for x in f.left_out)}))
+                             "left_out": "; ".join(x.what + (f" ({x.why})" if x.why else "") for x in f.left_out),
+                             "after": f.after or "", "after_why": f.after_why or ""}))
+    elif kind == "commitments":
+        for c in _own(doc, "Commitment"):
+            rows.append((c, {"provider": _slice(doc, c.provider), "receiver": _slice(doc, c.receiver),
+                             "least": _slice(doc, c.least), "most": _slice(doc, c.most), "unit": _unit(c.unit),
+                             "cuts": ", ".join(s.name for s in c.cuts), "note": c.note or ""}))
     elif kind == "selections":
         for s in _own(doc, "Selection"):
             rows.append((s, {"name": s.name, "description": s.description or "",
@@ -762,6 +781,30 @@ def check(text, path, kind, rows):
                 say(at, "subject", "The name of an indicator, a claim or a processor, as it is written in the model")
             if not row["words"]:
                 say(at, "words", "An objection needs its words")
+    elif kind == "commitments":
+        scenarios = {s.name for s in _all(doc, "Scenario")}
+        between = {(_slice(doc, e.provider), _slice(doc, e.receiver)) for e in _all(doc, "Exchange")}
+        seen = set()
+        for at, row in cleaned:
+            for column in ("provider", "receiver"):
+                if not row[column]:
+                    say(at, column, "The interface with its processor, as the exchange writes it")
+            if row["provider"] and row["receiver"]:
+                if (row["provider"], row["receiver"]) not in between:
+                    say(at, "receiver", f"There is no exchange {row['provider']} -> {row['receiver']}")
+                if (row["provider"], row["receiver"]) in seen:
+                    say(at, "receiver", "This exchange has its commitment in another row")
+                seen.add((row["provider"], row["receiver"]))
+            for column in ("least", "most"):
+                problem = _expression(row[column]) if row[column] else None
+                if problem:
+                    say(at, column, problem)
+            unit(at, "unit", row["unit"])
+            unknown = [w for w in _list(row["cuts"]) if w not in scenarios]
+            if unknown:
+                say(at, "cuts", f"'{unknown[0]}' is not a scenario of the model")
+            if not (row["least"] or row["most"] or row["cuts"]):
+                say(at, "most", "A commitment says at least, at most, or where it is cut", "warning")
     elif kind == "framing":
         who = {s.name for s in _all(doc, "Stakeholder")}
         for n, (at, row) in enumerate(cleaned):
@@ -1025,7 +1068,16 @@ def _statements(kind, rows):
                 left.append(f"{_quote(m.group(1))} because {_quote(m.group(2))}" if m else _quote(part))
             who = _list(row["stakeholders"])
             found[row["question"]] = f"framing {_quote(row['question'])}" + (f" by {_quote(row['author'])}" if row["author"] else "") \
-                + (f" for {', '.join(who)}" if who else "") + (f" leaves out {', '.join(left)}" if left else "")
+                + (f" for {', '.join(who)}" if who else "") \
+                + (f" after {_quote(row['after'])}" + (f" because {_quote(row['after_why'])}" if row.get("after_why") else "")
+                   if row.get("after") else "") + (f" leaves out {', '.join(left)}" if left else "")
+    elif kind == "commitments":
+        for row in rows:
+            cuts = _list(row["cuts"])
+            found[(row["provider"], row["receiver"])] = f"commitment {row['provider']} -> {row['receiver']}" \
+                + (f" least {row['least']}" if row["least"] else "") + (f" most {row['most']}" if row["most"] else "") \
+                + (f" [{row['unit']}]" if row["unit"] else "") + (f" cut in {', '.join(cuts)}" if cuts else "") \
+                + (f" {_quote(row['note'])}" if row["note"] else "")
     elif kind == "sources":
         for row in rows:
             line = f"source {row['name']}" + (f" {row['kind']}" if row["kind"] else "")
@@ -1132,5 +1184,5 @@ def write(text, path, kind, rows):
 # name, then what the model is asked with, then who judges and how. A sheet not named here
 # keeps its place after these.
 ORDER = ["codes", "mappings", "parameters", "scenarios", "indicators", "matrices", "framing", "stakeholders",
-         "benchmarks", "claims", "objections"]
+         "benchmarks", "claims", "objections", "exchanges", "commitments"]
 SHEETS.sort(key=lambda s: ORDER.index(s["kind"]) if s["kind"] in ORDER else len(ORDER))

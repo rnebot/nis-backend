@@ -2632,3 +2632,55 @@ def test_what_falls_outside_where_a_description_holds_is_told(tmp_path):
     assert (big["value"], big["members"], big["description"], big["file"]) == (3000, 1, "The farms of the survey", "lib.nxm")
     assert summary["scope"]["outside"] == 5 and summary["scope"]["places"] == [
         ("Region.Farms_, made from 'Greenhouse'", "Almeria"), ("Region.Trees, made from 'Orchard'", "Almeria")]
+
+
+def test_what_an_exchange_is_asked_against_what_its_ends_can_count_on(tmp_path):
+    """A ceiling, a floor and a cut on exchanges: nothing is held back, what is asked beyond is told."""
+    (tmp_path / "old.nxm").write_text("carrier X [kg]\n")
+    path = model(tmp_path, """
+        framing "Can the plant run on the cable?" by "The board" after "old.nxm" because "The cable was missing"
+        carrier Water [m3]
+        carrier Energy [MJ]
+        parameter demand = 40000
+        parameter contract = 400 "What the cable is contracted for, in GJ"
+        processor Plant {
+            flow out water : Water
+            flow in energy : Energy
+            water = demand
+            energy = 14 * water
+        }
+        boundary processor Grid { flow out energy : Energy }
+        processor Town { flow in water : Water }
+        exchange Grid.energy -> Plant.energy origin 1
+        exchange Plant.water -> Town.water share 1
+        commitment Grid.energy -> Plant.energy most contract [GJ] cut in NoCable "The cable contract"
+        commitment Plant.water -> Town.water least 50000 "The town pays for this much"
+        scenario NoCable "The cable fails" { demand = 40000 }
+        scenario Less { demand = 20000 }
+        """)
+    result = build(path)
+    assert result["build_id"] and not [i for i in result["issues"] if i["severity"] != "info"], result["issues"]
+    directory = store.build_dir(result["build_id"])
+    assert [(f["after"], f["after_why"]) for f in store.rows(store.read_table(directory, "framing"))] == [
+        ("old.nxm", "The cable was missing")]
+    summary = solve(directory)
+    # All is computed as asked: 560 000 MJ through a cable contracted for 400 000
+    assert summary["status"]["undetermined"] == 0 and summary["commitments"] == {"stated": 2, "not_met": 2, "cut": []}
+    cable, town = summary["unmet"]
+    assert (cable["exchange"], cable["asked"], cable["most"], cable["short"], cable["unit"], cable["cut"]) == (
+        "Grid.energy -> Plant.energy", 560000, 400000, 160000, "MJ", False)
+    assert (town["asked"], town["least"], town["idle"], town["short"]) == (40000, 50000, 10000, 0)
+    # Half the demand fits the cable, and is further under what the town pays for
+    less = solve(directory, "Less")["unmet"]
+    assert [(u["exchange"], u["idle"]) for u in less] == [("Plant.water -> Town.water", 30000)]
+    # Cut: nothing of what is asked can be counted on
+    cut = solve(directory, "NoCable")
+    assert cut["commitments"]["cut"] == ["Grid.energy -> Plant.energy"]
+    assert (cut["unmet"][0]["short"], cut["unmet"][0]["most"], cut["unmet"][0]["share"], cut["unmet"][0]["cut"]) == (560000, 0, 1, True)
+    wrong = build(model(tmp_path, """
+        carrier Water [m3]
+        processor A { flow out w : Water }
+        processor B { flow in w : Water }
+        commitment A.w -> B.w most 3
+        """))
+    assert [i["message"] for i in wrong["issues"] if i["severity"] == "error"] == ["There is no exchange A.w -> B.w to commit"]

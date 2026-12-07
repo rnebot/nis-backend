@@ -622,6 +622,7 @@ class Builder:
         self.build_quantities()
         self.build_relations()
         self.build_aggregations()
+        self.build_commitments()
         self.connect_nature()
         self.build_limits()
         self.build_validity()
@@ -1770,6 +1771,30 @@ class Builder:
                                 f"sum of the kinds of {row['carrier']} into {where}.{row['name']}",
                                 terms=[(ref(i), None, units.factor(i["unit"], row["unit"])) for i in found])
 
+    def build_commitments(self):
+        """What the ends of an exchange can count on: a floor, a ceiling, the scenarios it is cut in.
+        They define nothing; the solver sets what each exchange is asked for against them."""
+        self.commitments = []
+        for s in self.statements("Commitment"):
+            provider, receiver = self.interface_ref(s.provider, s), self.interface_ref(s.receiver, s)
+            if provider is None or receiver is None:
+                continue
+            label = f"{self.ref_label(provider)} -> {self.ref_label(receiver)}"
+            between = [e["id"] for e in self.exchanges
+                       if (e["provider_pop"], e["provider_idx"]) == provider and (e["receiver_pop"], e["receiver_idx"]) == receiver]
+            if not between:
+                self.issue(ERROR, f"There is no exchange {label} to commit", s)
+                continue
+            if s.least is None and s.most is None and not s.cuts:
+                self.issue(WARNING, f"The commitment of {label} says no least, no most and no scenario it is cut in", s)
+            unit = self.ref_row(receiver)["unit"]
+            said = lambda e: self.tree(e, self.parameter_scope, s) if e is not None else ""
+            self.commitments.append({
+                "id": len(self.commitments), "exchange": label, "exchanges": ", ".join(str(i) for i in between),
+                "least": said(s.least), "most": said(s.most), "factor": self.unit_factor(s.unit, unit, s), "unit": unit,
+                "cuts": ", ".join(c.name for c in s.cuts), "note": s.note or "",
+                "text": " ".join(self.source_text(s).split()), "line": self.line(s), "file": self.file(s)})
+
     def build_limits(self):
         """Limits on interfaces: kept for the solver to check after it has solved. They define nothing."""
         self.limits = []
@@ -1950,10 +1975,13 @@ class Builder:
             if id(get_model(f)) in framed:
                 self.issue(ERROR, "A file says how it was framed once", f)
                 continue
+            if f.after and not (self.file_of(f).parent / f.after).is_file():
+                self.issue(WARNING, f"This model is said to come after '{f.after}', which is not beside it", f)
             framed.add(id(get_model(f)))
             self.framing.append({
                 "question": f.question, "author": f.author or "", "stakeholders": ", ".join(s.name for s in f.stakeholders),
                 "left_out": json.dumps([{"what": x.what, "why": x.why or ""} for x in f.left_out]),
+                "after": f.after or "", "after_why": f.after_why or "",
                 "line": self.line(f), "file": self.file(f)})
 
     def build_solving(self):
@@ -2085,7 +2113,11 @@ class Builder:
         table("objections", self.objections,
               dict(name="s", stakeholders="s", subject="s", words="s", origin="s", line="i", file="s"))
         table("framing", self.framing,
-              dict(question="s", author="s", stakeholders="s", left_out="s", line="i", file="s"))
+              dict(question="s", author="s", stakeholders="s", left_out="s", after="s", after_why="s", line="i",
+                   file="s"))
+        table("commitments", self.commitments,
+              dict(id="i", exchange="s", exchanges="s", least="s", most="s", factor="f", unit="s", cuts="s", note="s",
+                   text="s", line="i", file="s"))
         table("selections", self.selections,
               dict(name="s", description="s", selectors="s", condition="s", carrier="s", members="s", size="i",
                    elements="s", names="s", line="i", file="s"))
