@@ -108,6 +108,27 @@ summary of a scenario says how many sets were solved and how many variables they
 open. Loops among members of a population, or through a definition that is not linear, are not
 solved.
 
+## What is said in words
+
+Numbers do not carry everything a judgement rests on. Four things are written beside them and go
+with the results:
+
+    framing "Can the town have its water without more energy than it can pay?" by "Water board staff"
+        for WaterBoard, Residents leaves out "Tourism" because "No data", "Leaks in the network"
+    stakeholder Fishers "Those who live off the lagoon" absent "Not invited to the workshops"
+    benchmark Effort stakeholders "WaterBoard" because "Above 5 the tariff has to rise" from "Board meeting, March" { ... }
+    claim Cheap by WaterBoard : energy_per_m3 <= 3 because "The budget of 2027" from "Budget"
+    objection NoPlant by Residents to Plant "It would stand next to the school" from "Assembly of May"
+
+`framing` says, once in each file, the question the model was made to answer, who made it, for
+whom and what was left out on purpose. `because` and `from` on a benchmark or a claim say why
+the threshold is where it is and where that was said; they travel with every judgement. A
+stakeholder who is `absent` has a stake and was not heard: where "who accepts which way" is told
+they have a row of their own that says so, and a way all others accept is still marked "not
+heard" for them. An `objection` is said in words, of the model or of something in it, and needs
+no number: who objects to a way does not accept it. Kept runs have the datasets "framing",
+"not heard" and "objections", and "judgements" and "claims" gain "because" and "said in".
+
 ## Where a description holds
 
 A model is an approximation that is good near where it was made. `valid` says where: inside a

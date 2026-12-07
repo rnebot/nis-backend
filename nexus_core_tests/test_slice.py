@@ -1459,7 +1459,7 @@ def test_a_demand_its_needs_all_the_way_down_and_what_is_moved_outside():
     assert (found["rows"][0]["values"], found["rows"][0]["external"]) == ([880], [480])
     assert solve(directory, "base")["indicators"][0]["benchmarks"] == [
         {"benchmark": "LandLimit", "group": "feasibility", "category": "within", "label": "within the land there is",
-             "color": "", "stakeholders": ""}]
+             "color": "", "stakeholders": "", "because": "", "origin": ""}]
 
 
 def test_a_limit_is_soft_it_raises_an_alarm_and_holds_nothing_back(tmp_path):

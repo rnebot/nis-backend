@@ -1881,7 +1881,8 @@ class Builder:
                     "benchmark": b.name, "group": b.group or "", "stakeholders": ", ".join(b.stakeholders),
                     "color": (r.color or "").strip().lower(), "low": low, "high": high,
                     "left": r.range.left, "right": r.range.right, "unit": units.clean(r.unit),
-                    "category": r.category, "label": r.label or "", "line": self.line(b), "file": self.file(b)})
+                    "category": r.category, "label": r.label or "", "because": b.because or "",
+                    "origin": b.origin or "", "line": self.line(b), "file": self.file(b)})
         for s in self.statements("Indicator"):
             if s.local:
                 # Names are left as written: each processor reads them as its own interfaces
@@ -1932,7 +1933,28 @@ class Builder:
                 "subject": c.subject, "op": c.op, "expr": self.tree(c.value, self.parameter_scope, c),
                 "factor": factor if factor is not None else 1.0, "unit": units.clean(c.unit) or subject["unit"],
                 "period": str(c.time or ""), "text": f"{c.subject} {c.op} {self.source_text(c.value)}",
-                "line": self.line(c), "file": self.file(c)})
+                "because": c.because or "", "origin": c.origin or "", "line": self.line(c), "file": self.file(c)})
+        # What is said in words: objections, and how each file was framed
+        known = set(by_name) | {c["name"] for c in self.claims} | {p["path"] for p in self.processors} \
+            | {p["node"] for p in self.populations} | {b["benchmark"] for b in self.benchmarks}
+        self.objections = []
+        for o in self.statements("Objection"):
+            if o.subject and o.subject not in known:
+                self.issue(WARNING, f"Objection '{o.name}' is to '{o.subject}', which is not an indicator, a measure, "
+                                    f"a claim, a benchmark or a processor of the model", o)
+            self.objections.append({
+                "name": o.name, "stakeholders": ", ".join(s.name for s in o.stakeholders), "subject": o.subject or "",
+                "words": o.words, "origin": o.origin or "", "line": self.line(o), "file": self.file(o)})
+        self.framing, framed = [], set()
+        for f in self.statements("Framing"):
+            if id(get_model(f)) in framed:
+                self.issue(ERROR, "A file says how it was framed once", f)
+                continue
+            framed.add(id(get_model(f)))
+            self.framing.append({
+                "question": f.question, "author": f.author or "", "stakeholders": ", ".join(s.name for s in f.stakeholders),
+                "left_out": json.dumps([{"what": x.what, "why": x.why or ""} for x in f.left_out]),
+                "line": self.line(f), "file": self.file(f)})
 
     def build_solving(self):
         """How the solver is to choose, as the model states it: for all, and scenario by scenario.
@@ -1957,7 +1979,8 @@ class Builder:
         for s in self.statements("Scenario"):
             if s.options is not None:
                 self.solving[s.name] = options(s.options)
-        self.stakeholders = [{"name": s.name, "description": s.description or "", "line": self.line(s),
+        self.stakeholders = [{"name": s.name, "description": s.description or "", "absent": bool(s.absent),
+                              "why": s.why or "", "line": self.line(s),
                               "file": self.file(s)} for s in self.statements("Stakeholder")]
         self.geolayers = []
         for g in self.statements("Geolayer"):
@@ -2058,11 +2081,16 @@ class Builder:
                    line="i", file="s"))
         table("claims", self.claims,
               dict(name="s", words="s", stakeholders="s", subject="s", op="s", expr="s", factor="f", unit="s",
-                   period="s", text="s", line="i", file="s"))
+                   period="s", text="s", because="s", origin="s", line="i", file="s"))
+        table("objections", self.objections,
+              dict(name="s", stakeholders="s", subject="s", words="s", origin="s", line="i", file="s"))
+        table("framing", self.framing,
+              dict(question="s", author="s", stakeholders="s", left_out="s", line="i", file="s"))
         table("selections", self.selections,
               dict(name="s", description="s", selectors="s", condition="s", carrier="s", members="s", size="i",
                    elements="s", names="s", line="i", file="s"))
-        table("stakeholders", self.stakeholders, dict(name="s", description="s", line="i", file="s"))
+        table("stakeholders", self.stakeholders,
+              dict(name="s", description="s", absent="b", why="s", line="i", file="s"))
         table("geolayers", self.geolayers,
               dict(name="s", description="s", source="s", key="s", selector="s", columns="s", line="i", file="s"))
         table("matrices", self.matrices,
@@ -2075,7 +2103,7 @@ class Builder:
                    unit="s", period="s", periods="s", place="s", description="s", text="s", line="i", file="s"))
         table("benchmarks", self.benchmarks,
               dict(benchmark="s", group="s", stakeholders="s", color="s", low="f", high="f", left="s", right="s",
-                   unit="s", category="s",
+                   unit="s", category="s", because="s", origin="s",
                    label="s", line="i", file="s"))
         if self.populations:
             w(directory, "members", {

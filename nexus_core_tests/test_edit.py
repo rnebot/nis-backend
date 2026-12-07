@@ -360,7 +360,7 @@ def test_sheets_are_read_checked_and_written_back():
         ("", "solving.missing", "zero"), ("Dry", "yield", "2"), ("Dry", "solving.observers", "Census"),
         ("Dry", "solving.aggregation", "lower")]
     assert read["benchmarks"][1] == {"benchmark": "Pressure", "group": "", "stakeholders": "", "color": "",
-                                     "range": "(2, inf)", "unit": "t/ha", "category": "High", "label": ""}
+                                     "range": "(2, inf)", "unit": "t/ha", "category": "High", "label": "", "because": "", "origin": ""}
     assert read["indicators"][0]["formula"] == "food / land" and read["indicators"][0]["local"] == "yes"
     assert read["matrices"][0] == {"name": "use", "description": "What each has", "of": "Farm", "scope": "internal",
                                    "columns": "food, per_ha"}
@@ -625,7 +625,7 @@ claim EnoughWater "Everyone has 36 cubic metres a year" by Residents : per_perso
     assert read["measures"][1] == {"name": "energy_used", "formula": 'total("energy")', "unit": "MJ", "description": ""}
     assert read["claims"] == [{"name": "EnoughWater", "words": "Everyone has 36 cubic metres a year",
                                "stakeholders": "Residents", "subject": "per_person", "op": ">=", "value": "36",
-                               "unit": "m3", "at": "2035"}]
+                               "unit": "m3", "at": "2035", "because": "", "origin": ""}]
     for kind in ("measures", "claims"):
         assert sheets.check(text, None, kind, read[kind]) == [], kind
         assert sheets.write(text, None, kind, read[kind]) == text, kind
@@ -701,3 +701,88 @@ def test_sheet_of_selections():
     assert [w["column"] for w in wrong] == ["of", "where", "carrier"]
     more = sheets.write(text, None, "selections", read["selections"] + [{"name": "All", "of": "Region.*"}])
     assert "selection All of Region.*\n" in more
+
+
+def test_what_is_said_in_words_goes_with_the_judgements(tmp_path, monkeypatch):
+    """Why a threshold is where it is, who was not heard, who objects, and how the model was framed."""
+    import json
+    from fastapi.testclient import TestClient
+    from nexus_core.api import app
+    root = tmp_path / "workspace"
+    case = root / "water"
+    case.mkdir(parents=True)
+    monkeypatch.setenv("NIS_WORKSPACE", str(root))
+    (case / "case.json").write_text(json.dumps({"name": "Water for a town", "main": "plant.nxm"}))
+    (case / "plant.nxm").write_text('''
+framing "Can the town have its water without more energy than it can pay?" by "Water board staff"
+    for WaterBoard, Residents leaves out "Tourism" because "No data", "Leaks in the network"
+carrier Water [m3]
+carrier Energy [MJ]
+stakeholder Residents "Those who live there"
+stakeholder WaterBoard "The body that runs the supply"
+stakeholder Fishers "Those who live off the lagoon" absent "Not invited to the workshops"
+processor Plant { flow out water : Water
+    flow in energy : Energy
+    water = 40000
+    energy = 80000 }
+indicator energy_per_m3 = Plant.energy / Plant.water [MJ/m3] benchmarks Effort
+benchmark Effort feasibility stakeholders "WaterBoard" because "Above 5 the tariff has to rise" from "Board meeting, March" {
+    [0, 5] [MJ/m3] Light color green
+    (5, inf) [MJ/m3] Heavy color red
+}
+claim Cheap "Water stays cheap to deliver" by WaterBoard : energy_per_m3 <= 3 [MJ/m3] because "The budget of 2027" from "Budget"
+objection NoPlant by Residents to Plant "It would stand next to the school" from "Assembly of May"
+objection Odd by Residents to Nothing "Unknown subject"
+''')
+    client = TestClient(app)
+    built = client.post("/api/build", json={"path": "water/plant.nxm"}).json()
+    assert [i["message"] for i in built["issues"] if i["severity"] == "warning"] == [
+        "Objection 'Odd' is to 'Nothing', which is not an indicator, a measure, a claim, a benchmark or a processor of the model"]
+    run = client.post("/api/cases/water/runs", json={"model": "plant.nxm"}).json()
+    table = client.get("/api/cases/water/compare").json()
+    assert table["columns"][0]["framing"][0]["left out"] == "Tourism (No data); Leaks in the network"
+    people = {r["stakeholder"]: r["cells"][0] for r in table["accepted"]["stakeholders"]}
+    # The board's own light is green and its claim holds; the residents have no light and object in words
+    assert people["WaterBoard"]["verdict"] == "accepts"
+    assert people["Residents"]["verdict"] == "rejects" and people["Residents"]["rejects"][0] == "objection: It would stand next to the school"
+    assert (people["Fishers"]["verdict"], people["Fishers"]["why"]) == ("not heard", "Not invited to the workshops")
+    assert table["accepted"]["overall"][0] == {"verdict": "rejected", "by": ["Residents"], "not heard": ["Fishers"]}
+    assert {"framing", "not heard", "objections", "judgements"} <= set(client.get("/api/cases/water/runs").json()[0]["datasets"])
+    told = client.get(f"/api/cases/water/runs/{run['name']}/judgements/rows").json()
+    first = dict(zip(told["columns"], told["rows"][0])) if isinstance(told["rows"][0], list) else told["rows"][0]
+    assert (first["because"], first["said in"]) == ("Above 5 the tariff has to rise", "Board meeting, March")
+
+
+def test_sheets_of_what_is_said_in_words():
+    from nexus_core import sheets
+    text = """framing "Can the town have its water?" by "Water board staff" for Board leaves out "Tourism" because "No data", "Leaks"
+stakeholder Board "Runs the supply"
+stakeholder Fishers absent "Not invited"
+indicator effort = 2 [MJ/m3] benchmarks Effort
+benchmark Effort stakeholders "Board" because "Above 5 the tariff rises" from "Board meeting" {
+    [0, 5] [MJ/m3] Light color green
+    (5, inf) [MJ/m3] Heavy color red
+}
+claim Cheap by Board : effort <= 3 because "The budget" from "Budget 2027"
+objection NoPlant by Board to effort "Not this way" from "Assembly"
+"""
+    read = sheets.read(text)
+    assert read["framing"] == [{"question": "Can the town have its water?", "author": "Water board staff",
+                                "stakeholders": "Board", "left_out": "Tourism (No data); Leaks"}]
+    assert read["stakeholders"][1] == {"name": "Fishers", "description": "", "absent": "yes", "why": "Not invited"}
+    assert (read["benchmarks"][0]["because"], read["benchmarks"][0]["origin"], read["benchmarks"][1]["because"]) == (
+        "Above 5 the tariff rises", "Board meeting", "")
+    assert (read["claims"][0]["because"], read["claims"][0]["origin"]) == ("The budget", "Budget 2027")
+    assert read["objections"] == [{"name": "NoPlant", "stakeholders": "Board", "subject": "effort", "words": "Not this way",
+                                   "origin": "Assembly"}]
+    for kind in ("framing", "stakeholders", "benchmarks", "claims", "objections"):
+        assert sheets.check(text, None, kind, read[kind]) == [], kind
+        assert sheets.write(text, None, kind, read[kind]) == text, kind
+    # Written from the sheets into a text that has none of it
+    bare = "stakeholder Board\n"
+    more = sheets.write(bare, None, "objections", [{"name": "No", "stakeholders": "Board", "words": "Not so"}])
+    more = sheets.write(more, None, "framing", [{"question": "What for?", "stakeholders": "Board", "left_out": "Trade (too far)"}])
+    assert 'objection No by Board "Not so"\n' in more
+    assert 'framing "What for?" for Board leaves out "Trade" because "too far"\n' in more
+    wrong = sheets.check(bare, None, "objections", [{"name": "No", "stakeholders": "Nobody"}])
+    assert [w["column"] for w in wrong] == ["stakeholders", "words"]

@@ -218,7 +218,8 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
         for c in summary.get("claims", []):
             claimed.append({"scenario": scenario, "period": c["period"], "claim": c["name"], "words": c["words"],
                          "stakeholders": c["stakeholders"], "asserts": c["text"], "value": _number(c["value"]),
-                         "target": _number(c["target"]), "unit": c["unit"], "verdict": c["verdict"]})
+                         "target": _number(c["target"]), "unit": c["unit"], "verdict": c["verdict"],
+                         "because": c.get("because") or "", "said in": c.get("origin") or ""})
         for a in summary.get("alarms", []):
             beyond.append({"scenario": scenario, "period": a.get("period", ""), "interface": a.get("interface", ""),
                            "op": a.get("op", ""), "limit": _number(a.get("limit")), "value": _number(a.get("value")),
@@ -236,7 +237,8 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
                                    "value": _number(i.get("value")), "unit": i.get("unit", ""),
                                    "benchmark": j.get("benchmark", ""), "point of view": j.get("group", ""),
                                    "category": j.get("category") or j.get("label", ""), "color": j.get("color") or "",
-                                   "stakeholders": j.get("stakeholders") or ""})
+                                   "stakeholders": j.get("stakeholders") or "",
+                                   "because": j.get("because") or "", "said in": j.get("origin") or ""})
             indicators.append({"scenario": scenario, "period": i.get("period", ""), "indicator": i.get("name", ""),
                                "kind": "measure" if i.get("measure") else "indicator",
                                "value": _number(i.get("value")), "unit": i.get("unit", ""),
@@ -332,6 +334,15 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     write(folder, "claims", claimed)
     write(folder, "limits gone beyond", beyond)
     write(folder, "outside scope", outside)
+    # What is said in words is the same in every scenario: kept once
+    words = summaries[0] if summaries else {}
+    write(folder, "framing", [{"question": f["question"], "by": f["by"], "for": f["for"],
+                               "left out": "; ".join(x["what"] + (f" ({x['why']})" if x["why"] else "") for x in f["left_out"]),
+                               "file": f["file"]} for f in words.get("framing", [])])
+    write(folder, "not heard", [{"stakeholder": s["stakeholder"], "who": s["description"], "why": s["why"]}
+                                for s in words.get("absent", [])])
+    write(folder, "objections", [{"objection": o["name"], "stakeholders": o["stakeholders"], "to": o["to"] or "the model",
+                                  "words": o["words"], "said in": o["from"]} for o in words.get("objections", [])])
     write(folder, "local indicators", local)
     hints = dict(HINTS)
     hints.update({name: {} for name in prepared})
@@ -445,7 +456,7 @@ LIGHTS = {"green": "accepts", "amber": "tolerates", "yellow": "tolerates", "oran
 ORDER = {"rejects": 3, "tolerates": 2, "accepts": 1, "": 0}
 
 
-def accepted(columns, said):
+def accepted(columns, said, missing=None):
     """Who accepts which way. Stakeholders frame indicators with traffic lights: each benchmark is
     theirs, and its colour for a value is their word on it. Green is accepted, amber tolerated, red
     rejected; a claim of theirs that does not hold is rejected too. Nothing is weighed or added up:
@@ -455,6 +466,7 @@ def accepted(columns, said):
     When no way is accepted by all, it says who stands in the way of whom: two stakeholders each of
     whom accepts some way, but none in common; or one who accepts none.
     """
+    missing = missing or [{} for _ in columns]
     people = sorted({s for words in said for names, _, _ in words for s in names})
     rows = []
     for person in people:
@@ -489,6 +501,13 @@ def accepted(columns, said):
             clashes.append({"between": [r["stakeholder"] for r in rows if fine(r)],
                             "why": "any two of them have a way in common, but no way suits them all",
                             "over": sorted({w for r in rows for c in r["cells"] for w in c["rejects"]})})
+    # Those with a stake who were not heard: an empty place in every way, never an acceptance
+    for at, unheard in enumerate(missing):
+        overall[at]["not heard"] = sorted(unheard)
+    for person in sorted({p for unheard in missing for p in unheard} - set(people)):
+        rows.append({"stakeholder": person, "absent": True,
+                     "cells": [{"verdict": "not heard" if person in unheard else "", "rejects": [], "tolerates": [],
+                                "why": unheard.get(person, "")} for unheard in missing]})
     return {"stakeholders": rows, "overall": overall, "clashes": clashes}
 
 
@@ -511,6 +530,7 @@ def compared(root, case_id, runs=None):
         chosen = sorted(newest.values(), key=lambda r: r.get("model", ""))
     columns, rows, order = [], {}, []
     said = []                    # for each column: (stakeholders, colour, what) of every word on it
+    missing = []                 # for each column: the stakeholders not heard, each with why
 
     def table(run, dataset):
         try:
@@ -530,19 +550,23 @@ def compared(root, case_id, runs=None):
         told = {"claims": table(run, "claims"), "indicators": table(run, "indicators"),
                 "beyond": table(run, "limits gone beyond"), "judgements": table(run, "judgements"),
                 "outside": table(run, "outside scope")}
+        unheard = {r["stakeholder"]: r.get("why") or "" for r in table(run, "not heard")}
+        against = [(_names(r["stakeholders"]), "red", "objection: " + r["words"]) for r in table(run, "objections")]
+        framed = table(run, "framing")
         seen = sorted({(r["scenario"], r["period"]) for part in told.values() for r in part}) or \
             [(s, "") for s in run.get("scenarios") or [""]]
         for scenario, period in seen:
             at = len(columns)
             columns.append({"run": run["name"], "model": Path(run.get("model") or "").stem, "scenario": scenario,
-                            "period": period, "when": run.get("when", "")})
+                            "period": period, "when": run.get("when", ""), "framing": framed})
+            missing.append(unheard)
             here = lambda part: [r for r in told[part] if (r["scenario"], r["period"]) == (scenario, period)]
             # A run kept before judgements were: the one colour its indicators have
             words = [(_names(r["stakeholders"]), r.get("color") or "", r["indicator"])
                      for r in (here("judgements") if told["judgements"] else here("indicators")) if r.get("stakeholders")]
             words += [(_names(r["stakeholders"]), {"holds": "green", "does not hold": "red"}.get(r["verdict"], ""),
                        r["claim"]) for r in here("claims") if r.get("stakeholders")]
-            said.append(words)
+            said.append(words + against)
             for r in here("claims"):
                 cell("claim", r["claim"], r["unit"], at, {
                     "value": _clean(r["value"]), "verdict": r["verdict"], "words": r["words"], "asserts": r["asserts"],
@@ -560,7 +584,7 @@ def compared(root, case_id, runs=None):
     found = sorted((rows[k] for k in order), key=lambda r: rank.get(r["kind"], 9))
     for r in found:
         r["cells"] = [r["cells"].get(at) for at in range(len(columns))]
-    return {"columns": columns, "rows": found, "accepted": accepted(columns, said), "runs": [{"name": r["name"], "model": Path(r.get("model") or "").stem,
+    return {"columns": columns, "rows": found, "accepted": accepted(columns, said, missing), "runs": [{"name": r["name"], "model": Path(r.get("model") or "").stem,
                                                            "when": r.get("when", ""), "kind": r.get("kind", "")} for r in listed]}
 
 

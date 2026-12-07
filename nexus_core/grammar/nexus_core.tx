@@ -59,6 +59,7 @@ Statement:
     | Reading | Allocation | Observation
     | Benchmark | Indicator | Matrix | Request | LimitOn
     | Geolayer | Stakeholder | Measure | Claim | Selection | ValidFor
+    | Objection | Framing
 ;
 
 
@@ -531,8 +532,12 @@ ScopeTerm: (coefficient=NUMBER '*')? interface=InterfaceRef;
 Benchmark:
     'benchmark' name=ID group=BenchmarkGroup?
     ('stakeholders' stakeholders+=STRING[','])?
+    ('because' because=STRING)? ('from' origin=STRING)?
     '{' ranges+=BenchmarkRange '}'
 ;
+// A judgement has reasons that numbers do not carry. 'because' says why the thresholds are where
+// they are; 'from' says where that was said: a meeting, a document, an interview. Both go with
+// every light the benchmark gives, so that who reads a red knows whose it is and on what ground.
 BenchmarkGroup: 'feasibility' | 'viability' | 'desirability';
 // A benchmark is a judgement from a point of view: 'stakeholders' says whose. A range may
 // carry the colour its category is shown in: green, amber, red (a traffic light), another
@@ -571,11 +576,34 @@ Measure: 'measure' name=ID ('=' formula=Expression)? unit=Unit? description=STRI
 Claim:
     'claim' name=ID words=STRING? ('by' stakeholders+=[Stakeholder][','])?
     ':' subject=ID op=ClaimOp value=Expression unit=Unit? ('at' time=TimeLabel)?
+    ('because' because=STRING)? ('from' origin=STRING)?
 ;
 ClaimOp: '<=' | '>=' | '==';
 
 // Who judges: a stakeholder named once, for benchmarks to say whose judgement they are.
-Stakeholder: 'stakeholder' name=ID description=STRING?;
+// One who has a stake and was not heard is 'absent', with why when it is known: the results then
+// show the empty place instead of hiding it.
+//   stakeholder Fishers "Those who live off the lagoon" absent "Not invited to the workshops"
+Stakeholder: 'stakeholder' name=ID description=STRING? (absent?='absent' why=STRING?)?;
+
+// What a stakeholder says against, in words: of the model as a whole (this way of doing things)
+// or of something in it, an indicator, a claim, a processor. No number is needed. Who objects to
+// a way does not accept it, whatever their lights say.
+//   objection NoPlant by Residents to Plant "It would stand next to the school" from "Assembly of May"
+Objection:
+    'objection' name=ID 'by' stakeholders+=[Stakeholder][','] ('to' subject=FQN)? words=STRING
+    ('from' origin=STRING)?
+;
+
+// How the model was framed: the question it was made to answer, who made it, for whom, and what
+// was left out on purpose. A model answers within its framing; said once in each file.
+//   framing "Can the town keep within what the aquifer gives?" by "Water board staff"
+//       for WaterBoard, Residents leaves out "Tourism" because "No data", "Leaks"
+Framing:
+    'framing' question=STRING ('by' author=STRING)? ('for' stakeholders+=[Stakeholder][','])?
+    ('leaves' 'out' left_out+=LeftOut[','])?
+;
+LeftOut: what=STRING ('because' why=STRING)?;
 
 // The results on a map: the shapes of a geographic source (GeoJSON, GeoPackage), each with
 // the values of the processor its key names (by its name or its whole path; the members of a

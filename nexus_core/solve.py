@@ -1034,6 +1034,20 @@ RESULT = pa.schema([
 SCOPES = ["total", "internal", "external"]
 
 
+def _in_words(directory):
+    """What the model says that no number carries: its framing, the stakeholders not heard, the objections."""
+    def rows(name):
+        table = store.read_table(directory, name)
+        return store.rows(table) if table is not None else []
+    return {"framing": [{"question": f["question"], "by": f["author"], "for": f["stakeholders"],
+                         "left_out": json.loads(f["left_out"] or "[]"), "file": f["file"], "line": f["line"]}
+                        for f in rows("framing")],
+            "absent": [{"stakeholder": s["name"], "description": s["description"], "why": s.get("why") or ""}
+                       for s in rows("stakeholders") if s.get("absent")],
+            "objections": [{"name": o["name"], "stakeholders": o["stakeholders"], "to": o["subject"], "words": o["words"],
+                            "from": o["origin"], "file": o["file"], "line": o["line"]} for o in rows("objections")]}
+
+
 def judged(value, unit, names, benchmarks):
     """The category an indicator falls in, in each of the benchmarks it is judged against."""
     found = []
@@ -1044,7 +1058,8 @@ def judged(value, unit, names, benchmarks):
             if (v > r["low"] or (v == r["low"] and r["left"] == "[")) and \
                     (v < r["high"] or (v == r["high"] and r["right"] == "]")):
                 found.append({"benchmark": name, "group": r["group"], "category": r["category"], "label": r["label"],
-                              "color": r.get("color") or "", "stakeholders": r.get("stakeholders") or ""})
+                              "color": r.get("color") or "", "stakeholders": r.get("stakeholders") or "",
+                              "because": r.get("because") or "", "origin": r.get("origin") or ""})
                 break
         else:
             found.append({"benchmark": name, "group": benchmarks[name][0]["group"] if benchmarks.get(name) else "",
@@ -1305,6 +1320,7 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
                             c["op"] == ">=" and value > target) else "does not hold"
                     claims.append({"name": c["name"], "period": period, "words": c["words"],
                                    "stakeholders": c["stakeholders"], "subject": c["subject"], "op": c["op"],
+                                   "because": c.get("because") or "", "origin": c.get("origin") or "",
                                    "value": value if np.isfinite(value) else None,
                                    "target": target / c["factor"] if np.isfinite(target) and c["factor"] else None,
                                    "unit": c["unit"], "verdict": verdict, "text": c["text"]})
@@ -1387,6 +1403,8 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
         "status": {STATUS[i]: int(counts[i]) for i in range(4)},
         "parameters": {k: _json_value(v) for k, v in parameters.items()},
         "indicators": indicators, "claims": claims, "conflicts": conflicts, "dismissed": int(n_dismissed),
+        # What is said in words, as the model writes it: how it was framed, who was not heard, who objects
+        **_in_words(directory),
         "local_indicators": len(local_rows), "matrices": sorted({m["name"] for m in matrices}),
         # What the system needs, by carrier: how much sits inside it and how much outside
         "where": where,

@@ -3,6 +3,7 @@
 Read from the store of a build. A kind is told by a list of rows with a key; the detail of
 a row is its own fields and the rows of other kinds that have to do with it.
 """
+import json
 from collections import Counter, defaultdict
 
 from . import store
@@ -29,6 +30,8 @@ KINDS = [
     ("selections", "Selections", "Named parts of the model"),
     ("claims", "Claims", "What someone says will hold, checked by every run"),
     ("stakeholders", "Stakeholders", "Who judges: benchmarks say whose judgement they are"),
+    ("objections", "Objections", "What a stakeholder says against, in words"),
+    ("framing", "Framing", "The question the model answers, by whom, for whom, what was left out"),
     ("geolayers", "Maps", "The results on the shapes of a geographic source"),
     ("matrices", "Matrices", "Tables of the results: a row for each processor, a column for each interface or indicator"),
 ]
@@ -112,9 +115,17 @@ def listing(directory):
     found["claims"] = (["name", "words", "stakeholders", "asserts", "by"], [
         {"name": r["name"], "words": r["words"], "stakeholders": r["stakeholders"], "asserts": r["text"],
          "by": r["period"], "line": r["line"], "file": r["file"]} for r in rows("claims")])
-    found["stakeholders"] = (["name", "description"], [
-        {"name": r["name"], "description": r["description"], "line": r["line"], "file": r["file"]}
-        for r in rows("stakeholders")])
+    found["stakeholders"] = (["name", "description", "heard"], [
+        {"name": r["name"], "description": r["description"],
+         "heard": ("no" + (f": {r['why']}" if r.get("why") else "")) if r.get("absent") else "",
+         "line": r["line"], "file": r["file"]} for r in rows("stakeholders")])
+    found["objections"] = (["name", "stakeholders", "to", "words", "said in"], [
+        {"name": r["name"], "stakeholders": r["stakeholders"], "to": r["subject"] or "the model", "words": r["words"],
+         "said in": r["origin"], "line": r["line"], "file": r["file"]} for r in rows("objections")])
+    found["framing"] = (["name", "by", "for", "left out"], [
+        {"name": r["question"], "by": r["author"], "for": r["stakeholders"],
+         "left out": "; ".join(x["what"] for x in json.loads(r["left_out"] or "[]")),
+         "line": r["line"], "file": r["file"]} for r in rows("framing")])
     found["geolayers"] = (["name", "source", "key", "processors", "columns", "description"], [
         {"name": r["name"], "source": r["source"], "key": r["key"], "processors": r["selector"] or "all",
          "columns": r["columns"] or "every interface", "description": r["description"], "line": r["line"],

@@ -85,14 +85,36 @@ SHEETS = [
          {"name": "category", "title": "Category", "help": "The name of the category: letters, digits and _"},
          {"name": "label", "title": "Label", "help": "How the category is told to a reader"},
          {"name": "color", "title": "Colour", "choices": ["", "green", "amber", "red"],
-          "help": "The colour the category is shown in: green, amber, red as a traffic light, another name, or a code as #2e7d32"}]},
+          "help": "The colour the category is shown in: green, amber, red as a traffic light, another name, or a code as #2e7d32"},
+         {"name": "because", "title": "Because", "help": "Written once, in any of its rows. Why it is so: the reason behind the thresholds or the claim, in a few words"},
+         {"name": "origin", "title": "Said in", "help": "Where that was said: a meeting, a document, an interview"}]},
 ]
 SHEETS += [
     {"kind": "stakeholders", "title": "Stakeholders", "statement": "Stakeholder",
      "description": "Who judges. A benchmark says which of them its judgement is of.",
      "columns": [
          {"name": "name", "title": "Stakeholder", "help": "A name: letters, digits and _"},
-         {"name": "description", "title": "Description", "help": "Who they are, what they look after"}]},
+         {"name": "description", "title": "Description", "help": "Who they are, what they look after"},
+         {"name": "absent", "title": "Not heard", "choices": ["", "yes"],
+          "help": "yes when they have a stake and took no part: the results show their empty place"},
+         {"name": "why", "title": "Why not", "help": "Why they were not heard, when it is known"}]},
+    {"kind": "objections", "title": "Objections", "statement": "Objection",
+     "description": "What a stakeholder says against, in words: of the model as a whole or of something in it. "
+                    "No number is needed. Who objects to a way does not accept it.",
+     "columns": [
+         {"name": "name", "title": "Objection", "help": "A short name: letters, digits and _"},
+         {"name": "stakeholders", "title": "Who objects", "help": "Stakeholders of the model, with commas"},
+         {"name": "subject", "title": "To what", "help": "An indicator, a measure, a claim, a benchmark or a processor; empty for the model as a whole"},
+         {"name": "words", "title": "In their words", "help": "The objection as it is said"},
+         {"name": "origin", "title": "Said in", "help": "Where it was said: a meeting, a document, an interview"}]},
+    {"kind": "framing", "title": "Framing", "statement": "Framing",
+     "description": "How this model was framed: the question it answers, who made it, for whom, and what was left "
+                    "out on purpose. One row.",
+     "columns": [
+         {"name": "question", "title": "The question", "help": "What the model was made to answer"},
+         {"name": "author", "title": "Framed by", "help": "Who made the model"},
+         {"name": "stakeholders", "title": "For whom", "help": "Stakeholders of the model, with commas"},
+         {"name": "left_out", "title": "Left out", "help": "What was left out on purpose, with ; between them; each may say why in brackets: Tourism (no data); Leaks"}]},
     {"kind": "sources", "title": "Sources", "statement": "Source",
      "description": "Where the numbers come from: a table of the case study, a dataset of a statistical office, a database.",
      "columns": [
@@ -183,7 +205,9 @@ SHEETS += [
          {"name": "op", "title": "Is", "choices": [">=", "<=", "=="], "help": ">= at least; <= at most; == exactly"},
          {"name": "value", "title": "Value", "help": "A number, or an expression of parameters"},
          {"name": "unit", "title": "Unit", "help": "The unit of the value, when not that of what it is about"},
-         {"name": "at", "title": "By", "help": "The period it is claimed for; empty for all"}]},
+         {"name": "at", "title": "By", "help": "The period it is claimed for; empty for all"},
+         {"name": "because", "title": "Because", "help": "Why it is so: the reason behind the thresholds or the claim, in a few words"},
+         {"name": "origin", "title": "Said in", "help": "Where that was said: a meeting, a document, an interview"}]},
     {"kind": "scale_changes", "title": "Scale changes", "statement": "Reprojector",
      "description": "What one unit of a carrier is in another, said once: food to its protein, a good to its price. "
                     "An exchange between the two carriers that says no 'by' takes the factor.",
@@ -275,14 +299,25 @@ def _rows(doc, kind):
                                  "stakeholders": ", ".join(b.stakeholders) if at == 0 else "",
                                  "color": (r.color or ""),
                                  "range": _slice(doc, r.range), "unit": _unit(r.unit), "category": r.category,
-                                 "label": r.label or ""}))
+                                 "label": r.label or "", "because": (b.because or "") if at == 0 else "",
+                                 "origin": (b.origin or "") if at == 0 else ""}))
     elif kind == "matrices":
         for m in _own(doc, "Matrix"):
             rows.append((m, {"name": m.name, "description": m.description or "", "of": m.processors or "",
                              "scope": m.scope or "", "columns": ", ".join(m.columns)}))
     elif kind == "stakeholders":
         for s in _own(doc, "Stakeholder"):
-            rows.append((s, {"name": s.name, "description": s.description or ""}))
+            rows.append((s, {"name": s.name, "description": s.description or "", "absent": "yes" if s.absent else "",
+                             "why": s.why or ""}))
+    elif kind == "objections":
+        for o in _own(doc, "Objection"):
+            rows.append((o, {"name": o.name, "stakeholders": ", ".join(s.name for s in o.stakeholders),
+                             "subject": o.subject or "", "words": o.words, "origin": o.origin or ""}))
+    elif kind == "framing":
+        for f in _own(doc, "Framing"):
+            rows.append((f, {"question": f.question, "author": f.author or "",
+                             "stakeholders": ", ".join(s.name for s in f.stakeholders),
+                             "left_out": "; ".join(x.what + (f" ({x.why})" if x.why else "") for x in f.left_out)}))
     elif kind == "selections":
         for s in _own(doc, "Selection"):
             rows.append((s, {"name": s.name, "description": s.description or "",
@@ -297,7 +332,7 @@ def _rows(doc, kind):
         for c in _own(doc, "Claim"):
             rows.append((c, {"name": c.name, "words": c.words or "", "stakeholders": ", ".join(s.name for s in c.stakeholders),
                              "subject": c.subject, "op": c.op, "value": _slice(doc, c.value), "unit": _unit(c.unit),
-                             "at": str(c.time or "")}))
+                             "at": str(c.time or ""), "because": c.because or "", "origin": c.origin or ""}))
     elif kind == "scale_changes":
         for r in _own(doc, "Reprojector"):
             if not _simple(r):
@@ -707,6 +742,36 @@ def check(text, path, kind, rows):
                 if row["name"] in seen:
                     say(at, "name", f"'{row['name']}' is written twice")
                 seen.add(row["name"])
+            choice(at, "absent", row["absent"])
+            if row["why"] and not row["absent"]:
+                say(at, "why", "Said of one who was not heard: write yes in the column before")
+    elif kind == "objections":
+        who = {s.name for s in _all(doc, "Stakeholder")}
+        seen = set()
+        for at, row in cleaned:
+            if name(at, "name", row["name"], "An objection"):
+                if row["name"] in seen:
+                    say(at, "name", f"'{row['name']}' is written twice")
+                seen.add(row["name"])
+            if not _list(row["stakeholders"]):
+                say(at, "stakeholders", "Who objects: a stakeholder of the model")
+            unknown = [w for w in _list(row["stakeholders"]) if w not in who]
+            if unknown:
+                say(at, "stakeholders", f"'{unknown[0]}' is not a stakeholder of the model; write it in the sheet of stakeholders")
+            if row["subject"] and not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", row["subject"]):
+                say(at, "subject", "The name of an indicator, a claim or a processor, as it is written in the model")
+            if not row["words"]:
+                say(at, "words", "An objection needs its words")
+    elif kind == "framing":
+        who = {s.name for s in _all(doc, "Stakeholder")}
+        for n, (at, row) in enumerate(cleaned):
+            if n:
+                say(at, "question", "A model says how it was framed once: one row")
+            if not row["question"]:
+                say(at, "question", "The question the model was made to answer")
+            unknown = [w for w in _list(row["stakeholders"]) if w not in who]
+            if unknown:
+                say(at, "stakeholders", f"'{unknown[0]}' is not a stakeholder of the model; write it in the sheet of stakeholders")
     elif kind == "sources":
         references = {r.name for r in _all(doc, "Reference")}
         seen = {s.name for k in ("Source", "Query") for s in _all(doc, k) if s not in _own(doc, "Source")}
@@ -897,8 +962,11 @@ def _statements(kind, rows):
             colour = lambda c: f" color {c if NAME.match(c) else _quote(c)}" if c else ""
             body = "".join(f"    {r['range']}" + (f" [{r['unit']}]" if r["unit"] else "") + f" {r['category']}"
                            + (f" {_quote(r['label'])}" if r["label"] else "") + colour(r["color"]) + "\n" for r in lines)
+            said = lambda key: next((r[key] for r in lines if r.get(key)), "")
             found[benchmark] = f"benchmark {benchmark}" + (f" {group}" if group else "") \
-                + (f" stakeholders {', '.join(_quote(w) for w in whose)}" if whose else "") + " {\n" + body + "}"
+                + (f" stakeholders {', '.join(_quote(w) for w in whose)}" if whose else "") \
+                + (f" because {_quote(said('because'))}" if said("because") else "") \
+                + (f" from {_quote(said('origin'))}" if said("origin") else "") + " {\n" + body + "}"
     elif kind == "matrices":
         for row in rows:
             line = f"matrix {row['name']}"
@@ -922,7 +990,9 @@ def _statements(kind, rows):
             who = _list(row["stakeholders"])
             found[row["name"]] = f"claim {row['name']}" + (f" {_quote(row['words'])}" if row["words"] else "") \
                 + (f" by {', '.join(who)}" if who else "") + f" : {row['subject']} {row['op']} {row['value']}" \
-                + (f" [{row['unit']}]" if row["unit"] else "") + (f" at {row['at']}" if row["at"] else "")
+                + (f" [{row['unit']}]" if row["unit"] else "") + (f" at {row['at']}" if row["at"] else "") \
+                + (f" because {_quote(row['because'])}" if row.get("because") else "") \
+                + (f" from {_quote(row['origin'])}" if row.get("origin") else "")
     elif kind == "scale_changes":
         for row in rows:
             end = lambda carrier, u: carrier + (f" [{u}]" if u else "")
@@ -940,7 +1010,22 @@ def _statements(kind, rows):
             found[row["name"]] = line
     elif kind == "stakeholders":
         for row in rows:
-            found[row["name"]] = f"stakeholder {row['name']}" + (f" {_quote(row['description'])}" if row["description"] else "")
+            found[row["name"]] = f"stakeholder {row['name']}" + (f" {_quote(row['description'])}" if row["description"] else "") \
+                + (" absent" + (f" {_quote(row['why'])}" if row.get("why") else "") if row.get("absent") else "")
+    elif kind == "objections":
+        for row in rows:
+            found[row["name"]] = f"objection {row['name']} by {', '.join(_list(row['stakeholders']))}" \
+                + (f" to {row['subject']}" if row["subject"] else "") + f" {_quote(row['words'])}" \
+                + (f" from {_quote(row['origin'])}" if row["origin"] else "")
+    elif kind == "framing":
+        for row in rows:
+            left = []
+            for part in [x.strip() for x in row["left_out"].split(";") if x.strip()]:
+                m = re.fullmatch(r"(.*?)\s*\((.*)\)", part)
+                left.append(f"{_quote(m.group(1))} because {_quote(m.group(2))}" if m else _quote(part))
+            who = _list(row["stakeholders"])
+            found[row["question"]] = f"framing {_quote(row['question'])}" + (f" by {_quote(row['author'])}" if row["author"] else "") \
+                + (f" for {', '.join(who)}" if who else "") + (f" leaves out {', '.join(left)}" if left else "")
     elif kind == "sources":
         for row in rows:
             line = f"source {row['name']}" + (f" {row['kind']}" if row["kind"] else "")
@@ -1046,5 +1131,6 @@ def write(text, path, kind, rows):
 # The order of the sheets, as they are filled in: first the lists of codes everything else may
 # name, then what the model is asked with, then who judges and how. A sheet not named here
 # keeps its place after these.
-ORDER = ["codes", "mappings", "parameters", "scenarios", "indicators", "matrices", "stakeholders", "benchmarks"]
+ORDER = ["codes", "mappings", "parameters", "scenarios", "indicators", "matrices", "framing", "stakeholders",
+         "benchmarks", "claims", "objections"]
 SHEETS.sort(key=lambda s: ORDER.index(s["kind"]) if s["kind"] in ORDER else len(ORDER))
