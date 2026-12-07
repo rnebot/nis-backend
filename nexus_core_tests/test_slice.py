@@ -2573,3 +2573,59 @@ def test_datasets_are_looked_for_at_every_provider(tmp_path, monkeypatch):
     assert found["total"] == 2 and found["counts"]["oecd"] == 1 and "OECD" not in found["not_listed"]
     assert catalogue.datasets("all", "agricultural land")["total"] == 2
     assert catalogue.datasets("all", "nothing of the kind")["rows"] == []
+
+
+def test_what_falls_outside_where_a_description_holds_is_told(tmp_path):
+    """An archetype measured on farms of some sizes, in some years, says so; what is made of it beyond is told."""
+    (tmp_path / "farms.csv").write_text("farm,land\na,5\nb,150\nc,3000\n")
+    (tmp_path / "lib.nxm").write_text("""
+        valid at 2015..2018 "The years of the survey"
+        valid in "Almeria"
+        carrier Land [ha]
+        carrier Water [m3]
+        archetype processor Greenhouse {
+            fund land : Land [ha]
+            flow in water : Water [m3]
+            water = 4580 * land
+            valid land [10, 500] [ha] "The farms of the survey"
+        }
+        archetype processor Orchard {
+            fund land : Land [ha]
+            valid at 2020..2022
+            valid land (0, 0.2] [km**2]
+        }
+        """)
+    path = model(tmp_path, """
+        import "lib.nxm"
+        source Farms table "farms.csv"
+        processor Region {
+            fund land : Land [ha]
+            flow in water : Water [m3]
+            valid water [0, 1000000]
+        }
+        population Farms_ of Greenhouse from Farms key "farm" in Region
+        feed Farms_ from Farms key "farm" at 2020 { land = column "land" }
+        instance Trees of Orchard sized by Region.land per land scale 0.01 in Region
+        """)
+    result = build(path)
+    assert result["build_id"], result["issues"]
+    # The years are known when building: the archetype of the file's years is used in another
+    assert [i["message"] for i in result["issues"] if i["severity"] == "warning"] == [
+        "'Greenhouse' is said to hold at 2015..2018; 'Region.Farms_' uses it at 2020"]
+    directory = store.build_dir(result["build_id"])
+    validity = store.rows(store.read_table(directory, "validity"))
+    assert sorted((r["kind"], r["where"].split(",")[0]) for r in validity) == [
+        ("place", "Region.Farms_"), ("place", "Region.Trees"), ("size", "Region"), ("size", "Region"),
+        ("size", "Region.Farms_"), ("size", "Region.Farms_"), ("size", "Region.Trees"), ("size", "Region.Trees"),
+        ("years", "Region.Farms_"), ("years", "Region.Trees")]
+    summary = solve(directory)
+    # Nothing is held back: all is computed, and what is outside is said
+    assert summary["status"]["undetermined"] == 0
+    outside = {(o["kind"], o["interface"] or o["where"].split(",")[0], o["holds"]): o for o in summary["outside_scope"]}
+    assert set(outside) == {("size", "Farms_::land", ">= 10"), ("size", "Farms_::land", "<= 500"),
+                            ("size", "Trees::land", "<= 20"), ("size", "Region.water", "<= 1e+06"),
+                            ("years", "Region.Farms_", "2015..2018")}
+    big = outside["size", "Farms_::land", "<= 500"]
+    assert (big["value"], big["members"], big["description"], big["file"]) == (3000, 1, "The farms of the survey", "lib.nxm")
+    assert summary["scope"]["outside"] == 5 and summary["scope"]["places"] == [
+        ("Region.Farms_, made from 'Greenhouse'", "Almeria"), ("Region.Trees, made from 'Orchard'", "Almeria")]

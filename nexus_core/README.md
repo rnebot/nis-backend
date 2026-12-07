@@ -108,6 +108,28 @@ summary of a scenario says how many sets were solved and how many variables they
 open. Loops among members of a population, or through a definition that is not linear, are not
 solved.
 
+## Where a description holds
+
+A model is an approximation that is good near where it was made. `valid` says where: inside a
+processor, the sizes, the years and the place its numbers were described for; at the top of a
+file, the years and the place of everything the file writes (a processor that says its own is
+not given the file's).
+
+    archetype processor Greenhouse {
+        fund land : Land [ha]
+        flow in water : Water [m3]
+        water = 4580 * land
+        valid land [10, 500] [ha] "The farms of the survey"
+        valid at 2015..2018
+        valid in "Almeria"
+    }
+
+Nothing is held back. Building warns when an archetype is used in years other than its own.
+Solving says, as `outside_scope` in the summary and as the dataset "outside scope" of a kept
+run, which members of a population or which instance have a size out of the range, and which
+periods fall out of the years. `(10, 500]` leaves 10 itself out. A place is recorded and shown,
+not checked. The table `validity` of a build holds them all.
+
 ## The states that are possible, and the statements that clash
 
 The reference solver says what follows from what is stated. `nexus_core/possible.py` asks the

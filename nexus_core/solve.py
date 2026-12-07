@@ -939,7 +939,8 @@ class Problem:
                     limit = np.nan
             if not np.isfinite(limit):
                 continue
-            beyond = (lambda v: v > limit) if r["op"] == "<=" else (lambda v: v < limit)
+            beyond = {"<=": lambda v: v > limit, "<": lambda v: v >= limit,
+                      ">": lambda v: v <= limit}.get(r["op"], lambda v: v < limit)
             pop, idx = r["tgt_pop"], r["tgt_idx"]
             if pop == EXPLICIT:
                 if not self.known[idx]:
@@ -956,8 +957,8 @@ class Problem:
                     over = values[beyond(values)]
                     members += len(over)
                     if len(over):
-                        extreme = float(over.max() if r["op"] == "<=" else over.min())
-                        worst = extreme if worst is None else (max if r["op"] == "<=" else min)(worst, extreme)
+                        extreme = float(over.max() if r["op"][0] == "<" else over.min())
+                        worst = extreme if worst is None else (max if r["op"][0] == "<" else min)(worst, extreme)
                 if known_any:
                     checked.append(r["id"])
             if members:
@@ -965,6 +966,28 @@ class Problem:
                               "value": worst, "unit": r["unit"], "ratio": worst / limit if limit else None,
                               "members": members if pop != EXPLICIT else None, "text": r["text"],
                               "description": r["description"], "line": r["line"], "file": r["file"]})
+        return found, checked
+
+    def outside(self, validity):
+        """What falls outside where the model says it holds: a size out of its range, a period out of
+        its years. Nothing was held back for it. Returns (what is outside, how many could be checked)."""
+        sizes = [r for r in validity if r["kind"] == "size"]
+        raised, looked = self.alarms(sizes, lambda k, v: np.nan)
+        of = {r["id"]: r for r in sizes}
+        found = [{"period": self.period, "kind": "size", "where": of[a["id"]]["where"], "interface": a["interface"],
+                  "value": a["value"], "holds": f"{a['op']} {a['limit']:g}", "unit": a["unit"], "members": a["members"],
+                  "text": a["text"], "description": a["description"], "line": a["line"], "file": a["file"]}
+                 for a in raised]
+        checked = len(looked)
+        for r in validity:
+            if r["kind"] != "years" or not self.period or not r["periods"]:
+                continue
+            checked += 1
+            if self.period not in r["periods"].split(", "):
+                found.append({"period": self.period, "kind": "years", "where": r["where"], "interface": "",
+                              "value": None, "holds": r["text"].split('"')[0].replace("valid at", "").strip(), "unit": "",
+                              "members": None, "text": r["text"], "description": r["description"],
+                              "line": r["line"], "file": r["file"]})
         return found, checked
 
     def exchanges(self, rows):
@@ -1223,6 +1246,9 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
     for r in store.rows(store.read_table(directory, "benchmarks")):
         benchmarks[r["benchmark"]].append(r)
     limit_rows = store.rows(store.read_table(directory, "limits"))
+    stated_validity = store.read_table(directory, "validity")
+    validity_rows = store.rows(stated_validity) if stated_validity is not None else []
+    outside, in_scope = [], 0
     indicators, conflicts, carried, where, alarms, checked = [], [], defaultdict(list), [], [], 0
     stated_claims = store.read_table(directory, "claims")
     claim_rows, claims = (store.rows(stated_claims) if stated_claims is not None else []), []
@@ -1248,6 +1274,9 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
                 raised, looked = problem.alarms(limit_rows, indicator_leaf)
                 alarms += raised[:MAX_CONFLICTS_LISTED - len(alarms)]
                 checked += len(looked)
+                beyond_scope, looked = problem.outside(validity_rows)
+                outside += beyond_scope[:MAX_CONFLICTS_LISTED - len(outside)]
+                in_scope += looked
                 told = {}
                 for row in indicator_rows:
                     value = indicator_value(row, indicator_leaf)
@@ -1364,6 +1393,10 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
         # Limits are soft: a value beyond one is told here, and nothing was held back for it
         "limits": {"stated": len(limit_rows), "checked": int(checked), "beyond": len(alarms)},
         "alarms": alarms,
+        # Where the model says it holds, and what of this run falls outside: what a verdict rests on
+        "scope": {"stated": len(validity_rows), "checked": int(in_scope), "outside": len(outside),
+                  "places": sorted({(r["where"], r["place"]) for r in validity_rows if r["kind"] == "place"})},
+        "outside_scope": outside,
         # What the samples say: none asked, or the model writes no spread, when "taken" is 0
         "samples": {"asked": int(samples), "taken": int(samples) if drawn else 0, "seed": int(seed),
                     "spreads": drawn["spreads"] if drawn else len(store.rows(store.read_table(directory, "spreads"))),

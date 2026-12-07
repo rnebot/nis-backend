@@ -190,7 +190,7 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     said = said_by(directory)
     values, carried, indicators, local, matrices = [], [], [], [], {}
     judgements = []
-    claimed, beyond = [], []
+    claimed, beyond, outside = [], [], []
     exchanges = {e["id"]: e for e in store.rows(store.read_table(directory, "exchanges"))}
     for scenario, summary in zip(names, summaries):
         con.register("r", store.read_table(directory / "results", scenario))
@@ -223,6 +223,12 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
             beyond.append({"scenario": scenario, "period": a.get("period", ""), "interface": a.get("interface", ""),
                            "op": a.get("op", ""), "limit": _number(a.get("limit")), "value": _number(a.get("value")),
                            "description": a.get("description", "")})
+        for a in summary.get("outside_scope", []):
+            outside.append({"scenario": scenario, "period": a.get("period", ""), "what": a.get("where", ""),
+                            "interface": a.get("interface", ""), "value": _number(a.get("value")),
+                            "holds for": a.get("holds", ""), "unit": a.get("unit", ""),
+                            "members": a.get("members"), "stated as": a.get("text", ""),
+                            "file": a.get("file", ""), "line": a.get("line")})
         for i in summary.get("indicators", []):
             # Every judgement of it apart: a benchmark belongs to its stakeholders, and each has a say
             for j in i.get("benchmarks", []) or []:
@@ -325,6 +331,7 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
     write(folder, "judgements", judgements)
     write(folder, "claims", claimed)
     write(folder, "limits gone beyond", beyond)
+    write(folder, "outside scope", outside)
     write(folder, "local indicators", local)
     hints = dict(HINTS)
     hints.update({name: {} for name in prepared})
@@ -521,7 +528,8 @@ def compared(root, case_id, runs=None):
 
     for run in chosen:
         told = {"claims": table(run, "claims"), "indicators": table(run, "indicators"),
-                "beyond": table(run, "limits gone beyond"), "judgements": table(run, "judgements")}
+                "beyond": table(run, "limits gone beyond"), "judgements": table(run, "judgements"),
+                "outside": table(run, "outside scope")}
         seen = sorted({(r["scenario"], r["period"]) for part in told.values() for r in part}) or \
             [(s, "") for s in run.get("scenarios") or [""]]
         for scenario, period in seen:
@@ -545,7 +553,10 @@ def compared(root, case_id, runs=None):
                     "stakeholders": r.get("stakeholders") or "", "description": r.get("description") or ""})
             cell("limits", "Limits gone beyond", "", at, {"value": len(here("beyond")),
                                                            "which": "; ".join(r["interface"] for r in here("beyond"))[:300]})
-    rank = {"claim": 0, "measure": 1, "indicator": 2, "limits": 3}
+            if told["outside"]:
+                cell("scope", "Outside scope", "", at, {"value": len(here("outside")), "which": "; ".join(
+                    f"{r['what']} {r['interface']}".strip() for r in here("outside"))[:300]})
+    rank = {"claim": 0, "measure": 1, "indicator": 2, "limits": 3, "scope": 4}
     found = sorted((rows[k] for k in order), key=lambda r: rank.get(r["kind"], 9))
     for r in found:
         r["cells"] = [r["cells"].get(at) for at in range(len(columns))]

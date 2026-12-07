@@ -10,4 +10,4 @@ The store is the contract: the builder writes it, every solver reads it
 memory-mapped, and the service queries it for the user interface.
 """
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"

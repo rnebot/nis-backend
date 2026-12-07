@@ -624,6 +624,7 @@ class Builder:
         self.build_aggregations()
         self.connect_nature()
         self.build_limits()
+        self.build_validity()
         self.build_selections()
         self.build_indicators()
         self.build_claims()
@@ -1802,6 +1803,72 @@ class Builder:
             if target is not None:
                 add(s, target, self.ref_row(target)["unit"], self.ref_label(target))
 
+    def build_validity(self):
+        """Where what is written holds: the sizes, the years and the place. Like limits these define
+        nothing; the solver looks at them when all is solved and says what falls outside."""
+        self.validity = []
+        of_file = defaultdict(dict)          # what a file says of all it writes
+        for s in self.statements("ValidFor"):
+            of_file[id(get_model(s))]["span" if s.span else "place"] = s
+
+        def row(s, kind_, where, **more):
+            said = self.source_text(s)
+            self.validity.append({
+                "id": len(self.validity), "kind": kind_, "where": where, "tgt_pop": EXPLICIT, "tgt_idx": -1, "interface": "",
+                "op": "", "expr": "", "factor": 1.0, "unit": "", "period": "", "periods": "", "place": "",
+                "description": s.description or "", "text": " ".join(said.split()), "line": self.line(s),
+                "file": self.file(s), **more})
+
+        def uses(proc_id):
+            """What is made of a processor: itself, or each population and instance of an archetype."""
+            p = self.processors[proc_id]
+            if not p["archetype"]:
+                return [(p["path"], None)]
+            return [(q["node"], q) for q in self.populations if q["archetype_id"] == proc_id]
+
+        for p in self.all_processors():
+            proc_id = self.proc_id[id(p)]
+            own = [m for m in p.members if kind(m) == "Valid"]
+            stated = {"span" if s.span else "place" for s in own if s.interface is None}
+            inherited = [s for k, s in of_file[id(get_model(p))].items() if k not in stated]
+            name = self.processors[proc_id]["path"]
+            for s in own + inherited:
+                for where, population in uses(proc_id):
+                    made = f"{where}, made from '{name}'" if population else where
+                    if s.span:
+                        try:
+                            periods, _ = periods_of(str(s.span))
+                        except ValueError as e:
+                            self.issue(ERROR, str(e), s)
+                            break
+                        outside = [t for t in self.periods if t not in periods] if periods != [""] else []
+                        if outside:
+                            at = next((x for x in self.statements("Population", "Instance")
+                                       if population and x.name == population["name"]), s)
+                            self.issue(WARNING, f"'{name}' is said to hold at {s.span}; '{where}' uses it at "
+                                                f"{', '.join(outside[:6])}{' ...' if len(outside) > 6 else ''}", at)
+                        row(s, "years", made, periods=", ".join(periods))
+                    elif s.place:
+                        row(s, "place", made, place=s.place)
+                    else:
+                        iface = self.interfaces[self.interface_id[id(s.interface)]]
+                        if iface["processor_id"] != proc_id:
+                            self.issue(ERROR, f"'{iface['name']}' is not an interface of this processor", s)
+                            break
+                        low, high = float(s.range.low), float(s.range.high)
+                        if low > high:
+                            self.issue(ERROR, f"The range of '{iface['name']}' starts above where it ends", s)
+                            break
+                        target = (population["id"], iface["local"]) if population else (EXPLICIT, iface["var"])
+                        label = f"{population['name']}::{iface['name']}" if population else f"{name}.{iface['name']}"
+                        factor = self.unit_factor(s.unit, iface["unit"], s)
+                        # An open end leaves its number out: (10, 500] holds above 10 and up to 500
+                        for op, end, open_ in ((">=", low, s.range.left == "("), ("<=", high, s.range.right == ")")):
+                            if np.isfinite(end):
+                                row(s, "size", made, tgt_pop=target[0], tgt_idx=target[1], interface=label,
+                                    op=op[0] if open_ else op, expr=json.dumps(["num", end]), factor=factor,
+                                    unit=iface["unit"])
+
     def build_indicators(self):
         # A benchmark is a scale of ranges, each with a category: what an indicator is judged against
         self.benchmarks = []
@@ -2003,6 +2070,9 @@ class Builder:
         table("limits", self.limits,
               dict(id="i", tgt_pop="i", tgt_idx="i", interface="s", op="s", expr="s", factor="f", unit="s",
                    period="s", description="s", text="s", line="i", file="s"))
+        table("validity", self.validity,
+              dict(id="i", kind="s", where="s", tgt_pop="i", tgt_idx="i", interface="s", op="s", expr="s", factor="f",
+                   unit="s", period="s", periods="s", place="s", description="s", text="s", line="i", file="s"))
         table("benchmarks", self.benchmarks,
               dict(benchmark="s", group="s", stakeholders="s", color="s", low="f", high="f", left="s", right="s",
                    unit="s", category="s",

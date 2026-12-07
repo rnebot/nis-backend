@@ -58,7 +58,7 @@ Statement:
     | Exchange | Scale | Remainder
     | Reading | Allocation | Observation
     | Benchmark | Indicator | Matrix | Request | LimitOn
-    | Geolayer | Stakeholder | Measure | Claim | Selection
+    | Geolayer | Stakeholder | Measure | Claim | Selection | ValidFor
 ;
 
 
@@ -310,7 +310,7 @@ Processor:
 
 ProcessorMember:
       Interface | Processor | Maintenance | DatasetBinding
-    | ProcessorProperty | Attribute | Quantity | Limit
+    | ProcessorProperty | Attribute | Quantity | Limit | Valid
 ;
 
 ProcessorProperty:
@@ -370,6 +370,24 @@ LimitOn:
     ('at' time=TimeLabel)? description=STRING?
 ;
 LimitOp: '<=' | '>=';
+
+// Where what a processor says holds: its scope. A description is good for some sizes, some
+// years and some place, and says nothing certain outside them. Of an archetype this is what
+// matters most: what was measured on farms of 10 to 500 hectares is not known to hold for one
+// of 100 000. Nothing is held back: a value outside the range, or a period outside the years,
+// is told with the results as "outside scope", so that who reads a verdict knows what it rests on.
+//     valid land [10, 500] [ha] "the farms of the survey"
+//     valid at 2015..2020
+//     valid in "Almeria"
+Valid:
+    'valid' (interface=[Interface] range=Interval unit=Unit? | 'at' span=TimeLabel | 'in' place=STRING)
+    description=STRING?
+;
+// The same for everything a file writes: its years and its place. A processor that says its own
+// is not given the file's.
+ValidFor:
+    'valid' ('at' span=TimeLabel | 'in' place=STRING) description=STRING?
+;
 
 // Fund maintenance: the flows that build and deplete a fund.
 Maintenance:
