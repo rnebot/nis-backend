@@ -1048,6 +1048,24 @@ def _in_words(directory):
                             "from": o["origin"], "file": o["file"], "line": o["line"]} for o in rows("objections")]}
 
 
+def _edge(v, fell, ranges):
+    """What a judgement rests on: the nearest threshold of its benchmark, how far the value is from it
+    (as a share of the value: -0.04 is 4% lower), and the category on the other side. None when the
+    range it fell in has no end that can be reached."""
+    best = None
+    for end, side in ((fell["low"], "low"), (fell["high"], "high")):
+        if not np.isfinite(end) or not v:
+            continue
+        # A value that sits on the threshold is in the range: it leaves it by going on past that end
+        change = (end - v) / abs(v) or (1e-12 if side == "high" else -1e-12)
+        if best is None or abs(change) < abs(best["change"]):
+            other = next((r for r in ranges if r is not fell and r["high" if side == "low" else "low"] == end), None)
+            best = {"threshold": end, "unit": fell["unit"], "change": change,
+                    "turns": (other["category"] if other else "outside every range"),
+                    "color": (other.get("color") or "") if other else ""}
+    return best
+
+
 def judged(value, unit, names, benchmarks):
     """The category an indicator falls in, in each of the benchmarks it is judged against."""
     found = []
@@ -1059,7 +1077,8 @@ def judged(value, unit, names, benchmarks):
                     (v < r["high"] or (v == r["high"] and r["right"] == "]")):
                 found.append({"benchmark": name, "group": r["group"], "category": r["category"], "label": r["label"],
                               "color": r.get("color") or "", "stakeholders": r.get("stakeholders") or "",
-                              "because": r.get("because") or "", "origin": r.get("origin") or ""})
+                              "because": r.get("because") or "", "origin": r.get("origin") or "",
+                              "edge": _edge(v, r, benchmarks[name])})
                 break
         else:
             found.append({"benchmark": name, "group": benchmarks[name][0]["group"] if benchmarks.get(name) else "",
@@ -1323,7 +1342,10 @@ def solve(directory, scenario="base", policy=None, chunk=CHUNK, samples=0, seed=
                                    "because": c.get("because") or "", "origin": c.get("origin") or "",
                                    "value": value if np.isfinite(value) else None,
                                    "target": target / c["factor"] if np.isfinite(target) and c["factor"] else None,
-                                   "unit": c["unit"], "verdict": verdict, "text": c["text"]})
+                                   "unit": c["unit"], "verdict": verdict, "text": c["text"],
+                                   # How far the value is from where the claim turns, as a share of the value
+                                   "change": (target - value) / abs(value)
+                                   if np.isfinite(value) and np.isfinite(target) and value else None})
                 for key, values in problem.exchanges(exchange_rows).items():
                     carried[key] += values
                 carried["period"] += [at] * (len(carried["exchange"]) - len(carried["period"]))

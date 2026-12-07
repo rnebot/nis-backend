@@ -1457,9 +1457,12 @@ def test_a_demand_its_needs_all_the_way_down_and_what_is_moved_outside():
     assert [split[("FarmsAbroad", s)] for s in ("total", "internal", "external")] == [480, 480, 0]
     found = TestClient(app).get(f"/api/builds/{result['build_id']}/results?scenarios=base&search=Footprint").json()
     assert (found["rows"][0]["values"], found["rows"][0]["external"]) == ([880], [480])
-    assert solve(directory, "base")["indicators"][0]["benchmarks"] == [
-        {"benchmark": "LandLimit", "group": "feasibility", "category": "within", "label": "within the land there is",
-             "color": "", "stakeholders": "", "because": "", "origin": ""}]
+    judgement = solve(directory, "base")["indicators"][0]["benchmarks"][0]
+    # What the judgement rests on: the value is 0.8, the threshold 1, a quarter higher turns it
+    edge = judgement.pop("edge")
+    assert (edge["threshold"], round(edge["change"], 6), edge["turns"]) == (1.0, 0.25, "beyond")
+    assert judgement == {"benchmark": "LandLimit", "group": "feasibility", "category": "within",
+                         "label": "within the land there is", "color": "", "stakeholders": "", "because": "", "origin": ""}
 
 
 def test_a_limit_is_soft_it_raises_an_alarm_and_holds_nothing_back(tmp_path):

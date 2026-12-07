@@ -129,6 +129,17 @@ heard" for them. An `objection` is said in words, of the model or of something i
 no number: who objects to a way does not accept it. Kept runs have the datasets "framing",
 "not heard" and "objections", and "judgements" and "claims" gain "because" and "said in".
 
+## What a judgement rests on
+
+A light is not the truth of a value: it is where the value falls among thresholds someone set.
+Every judgement of an indicator carries its `edge`: the nearest threshold of its benchmark, how
+far the value is from it as a share of the value, and the category on the other side. A claim
+carries the `change` that would turn it. In a kept run these are the columns "nearest
+threshold", "change to cross it (%)" and "would turn" of "judgements", and "change to turn (%)"
+of "claims". Where who accepts which way is told, a judgement that 10% or less would turn is
+marked "close", with what it would become. Together with "outside scope" this says how much a
+verdict can bear.
+
 ## Where a description holds
 
 A model is an approximation that is good near where it was made. `valid` says where: inside a

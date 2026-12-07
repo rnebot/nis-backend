@@ -219,7 +219,8 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
             claimed.append({"scenario": scenario, "period": c["period"], "claim": c["name"], "words": c["words"],
                          "stakeholders": c["stakeholders"], "asserts": c["text"], "value": _number(c["value"]),
                          "target": _number(c["target"]), "unit": c["unit"], "verdict": c["verdict"],
-                         "because": c.get("because") or "", "said in": c.get("origin") or ""})
+                         "because": c.get("because") or "", "said in": c.get("origin") or "",
+                         "change to turn (%)": _number(100 * c["change"]) if c.get("change") is not None else None})
         for a in summary.get("alarms", []):
             beyond.append({"scenario": scenario, "period": a.get("period", ""), "interface": a.get("interface", ""),
                            "op": a.get("op", ""), "limit": _number(a.get("limit")), "value": _number(a.get("value")),
@@ -238,7 +239,12 @@ def save(root, case_id, name=None, scenarios=None, compare=True, build_id=None, 
                                    "benchmark": j.get("benchmark", ""), "point of view": j.get("group", ""),
                                    "category": j.get("category") or j.get("label", ""), "color": j.get("color") or "",
                                    "stakeholders": j.get("stakeholders") or "",
-                                   "because": j.get("because") or "", "said in": j.get("origin") or ""})
+                                   "because": j.get("because") or "", "said in": j.get("origin") or "",
+                                   # What the judgement rests on: the nearest threshold and what lies beyond it
+                                   "nearest threshold": _number((j.get("edge") or {}).get("threshold")),
+                                   "change to cross it (%)": _number(100 * j["edge"]["change"]) if j.get("edge") else None,
+                                   "would turn": (j.get("edge") or {}).get("turns", ""),
+                                   "turning color": (j.get("edge") or {}).get("color", "")})
             indicators.append({"scenario": scenario, "period": i.get("period", ""), "indicator": i.get("name", ""),
                                "kind": "measure" if i.get("measure") else "indicator",
                                "value": _number(i.get("value")), "unit": i.get("unit", ""),
@@ -456,6 +462,17 @@ LIGHTS = {"green": "accepts", "amber": "tolerates", "yellow": "tolerates", "oran
 ORDER = {"rejects": 3, "tolerates": 2, "accepts": 1, "": 0}
 
 
+NEAR = 10.0     # a judgement within this many percent of a threshold is told as close to it
+
+
+def _close(change, turns):
+    """In words, a change that would turn a judgement; "" when it is not close."""
+    if change is None or change != change or abs(change) > NEAR:
+        return ""
+    how = f"{abs(change):.0f}%" if abs(change) >= 1 else "less than 1%"
+    return f"{turns} if {how} {'higher' if change > 0 else 'lower'}"
+
+
 def accepted(columns, said, missing=None):
     """Who accepts which way. Stakeholders frame indicators with traffic lights: each benchmark is
     theirs, and its colour for a value is their word on it. Green is accepted, amber tolerated, red
@@ -467,16 +484,20 @@ def accepted(columns, said, missing=None):
     whom accepts some way, but none in common; or one who accepts none.
     """
     missing = missing or [{} for _ in columns]
-    people = sorted({s for words in said for names, _, _ in words for s in names})
+    people = sorted({s for words in said for names, *_ in words for s in names})
     rows = []
     for person in people:
         cells = []
         for words in said:
-            mine = [(LIGHTS.get(colour, ""), what) for names, colour, what in words if person in names]
+            heard = [(LIGHTS.get(colour, ""), what, (near or [""])[0]) for names, colour, what, *near in words
+                     if person in names]
+            mine = [(v, w) for v, w, _ in heard]
             worst = max((v for v, _ in mine), key=lambda v: ORDER[v], default="")
             cells.append({"verdict": worst or ("not said" if mine else ""),
                           "rejects": [w for v, w in mine if v == "rejects"],
-                          "tolerates": [w for v, w in mine if v == "tolerates"]})
+                          "tolerates": [w for v, w in mine if v == "tolerates"],
+                          # Words of theirs that a small change of the value would turn
+                          "near": [f"{w}: {n}" for _, w, n in heard if n]})
         rows.append({"stakeholder": person, "cells": cells})
     overall = []
     for at in range(len(columns)):
@@ -507,7 +528,7 @@ def accepted(columns, said, missing=None):
     for person in sorted({p for unheard in missing for p in unheard} - set(people)):
         rows.append({"stakeholder": person, "absent": True,
                      "cells": [{"verdict": "not heard" if person in unheard else "", "rejects": [], "tolerates": [],
-                                "why": unheard.get(person, "")} for unheard in missing]})
+                                "near": [], "why": unheard.get(person, "")} for unheard in missing]})
     return {"stakeholders": rows, "overall": overall, "clashes": clashes}
 
 
@@ -562,10 +583,13 @@ def compared(root, case_id, runs=None):
             missing.append(unheard)
             here = lambda part: [r for r in told[part] if (r["scenario"], r["period"]) == (scenario, period)]
             # A run kept before judgements were: the one colour its indicators have
-            words = [(_names(r["stakeholders"]), r.get("color") or "", r["indicator"])
+            words = [(_names(r["stakeholders"]), r.get("color") or "", r["indicator"],
+                      _close(r.get("change to cross it (%)"), r.get("would turn") or ""))
                      for r in (here("judgements") if told["judgements"] else here("indicators")) if r.get("stakeholders")]
             words += [(_names(r["stakeholders"]), {"holds": "green", "does not hold": "red"}.get(r["verdict"], ""),
-                       r["claim"]) for r in here("claims") if r.get("stakeholders")]
+                       r["claim"], _close(r.get("change to turn (%)"),
+                                          "holds" if r["verdict"] == "does not hold" else "does not hold"))
+                      for r in here("claims") if r.get("stakeholders")]
             said.append(words + against)
             for r in here("claims"):
                 cell("claim", r["claim"], r["unit"], at, {

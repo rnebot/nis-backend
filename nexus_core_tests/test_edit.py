@@ -744,6 +744,8 @@ objection Odd by Residents to Nothing "Unknown subject"
     people = {r["stakeholder"]: r["cells"][0] for r in table["accepted"]["stakeholders"]}
     # The board's own light is green and its claim holds; the residents have no light and object in words
     assert people["WaterBoard"]["verdict"] == "accepts"
+    # Its claim holds at 2 against 3, too far to be told as close; its light would not turn below 150% more
+    assert people["WaterBoard"]["near"] == []
     assert people["Residents"]["verdict"] == "rejects" and people["Residents"]["rejects"][0] == "objection: It would stand next to the school"
     assert (people["Fishers"]["verdict"], people["Fishers"]["why"]) == ("not heard", "Not invited to the workshops")
     assert table["accepted"]["overall"][0] == {"verdict": "rejected", "by": ["Residents"], "not heard": ["Fishers"]}
@@ -786,3 +788,12 @@ objection NoPlant by Board to effort "Not this way" from "Assembly"
     assert 'framing "What for?" for Board leaves out "Trade" because "too far"\n' in more
     wrong = sheets.check(bare, None, "objections", [{"name": "No", "stakeholders": "Nobody"}])
     assert [w["column"] for w in wrong] == ["stakeholders", "words"]
+
+
+def test_a_judgement_close_to_its_threshold_is_told_so():
+    from nexus_core import saved
+    assert saved._close(-4.2, "Light") == "Light if 4% lower" and saved._close(0.3, "holds") == "holds if less than 1% higher"
+    assert saved._close(25.0, "Heavy") == "" and saved._close(None, "x") == ""
+    found = saved.accepted([{}], [[(["Board"], "red", "effort", "Medium if 4% lower"), (["Board"], "green", "Cheap", "")]])
+    cell = found["stakeholders"][0]["cells"][0]
+    assert cell["verdict"] == "rejects" and cell["near"] == ["effort: Medium if 4% lower"]
